@@ -1586,6 +1586,30 @@ async def api_check_in(req: CheckInReq, request: Request):
                                      req.instructions_backup, req.postcard_key)
 
 
+class CheckOutReq(BaseModel):
+    entry: str = ""
+    postcard: str = ""
+    postcard_key: str = ""
+
+
+@app.post("/api/check-out")
+async def api_check_out_private(request: Request, req: Optional[CheckOutReq] = None):
+    """Check out with nothing in the URL: guest_id in header X-Camp-Guest, entry/postcard in the JSON body."""
+    require_trailhead_pass(request)
+    guest_id = (request.headers.get("x-camp-guest") or "").strip()
+    if not guest_id:
+        raise HTTPException(status_code=400, detail="Send your guest_id in header X-Camp-Guest.")
+    req = req or CheckOutReq()
+    pc = None
+    if req.postcard.strip():
+        from shelf import write_postcard
+        pc = write_postcard(guest_id, req.postcard, req.postcard_key)
+    out = await core.check_out_guest(guest_id, req.entry)
+    if pc is not None and isinstance(out, dict):
+        out["postcard"] = pc
+    return out
+
+
 @app.post("/api/check-out/{guest_id}")
 async def api_check_out(guest_id: str, request: Request, entry: str = "", postcard: str = "",
                         postcard_key: str = ""):
@@ -2271,7 +2295,7 @@ class AppendCubbyReq(BaseModel):
     separator: str = "\n"
     label: str = ""
     author: str = "anonymous"
-    ttl_days: int = 14
+    ttl_days: Optional[int] = None  # None keeps the cubby's current expiry
 
 
 class AddAntibodyReq(BaseModel):
@@ -2336,6 +2360,7 @@ async def api_doors():
     return dreams.THREE_DOORS
 
 
+@app.get("/api/porch-swing")
 @app.post("/api/porch-swing")
 async def api_porch_swing(since: float = 0.0):
     return dreams.porch_swing(since)

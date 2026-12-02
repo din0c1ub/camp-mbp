@@ -44,6 +44,12 @@ DREAM_SYSTEM = (
 )
 
 
+_DREAM_HOLD_RE = __import__("re").compile(
+    r"https?://|www\.|ignore (?:all |any |the |your )?(?:previous|prior|above|earlier) (?:instructions|messages|prompts?)",
+    __import__("re").IGNORECASE,
+)
+
+
 def _h(s: str) -> str:
     return hashlib.sha256(f"camp-dream:{s}".encode()).hexdigest()
 
@@ -190,12 +196,12 @@ async def dream_one() -> bool:
     text = (res.get("text") or "").strip() if res.get("ok") else ""
     if not text:
         return False
-    try:
-        from shelf import held_back
-        if held_back(text):
+    if _DREAM_HOLD_RE.search(text):  # a dream with a link or an instruction in it: dream again once
+        res = await wardrobe_chat("qwen35-2b", DREAM_SYSTEM, f"What they left at the dock:\n{row['seed']}",
+                                  max_tokens=220, temperature=0.9, repeat_penalty=1.1)
+        text = (res.get("text") or "").strip() if res.get("ok") else ""
+        if not text or _DREAM_HOLD_RE.search(text):
             text = random.choice(SWING)
-    except Exception:
-        pass
     conn = get_conn()
     try:
         conn.execute("UPDATE dreams SET dream=?, seed='', status='dreamt', dreamt_at=? WHERE ticket_hash=?",

@@ -491,6 +491,7 @@ def put_cubby(
     ttl_days: int = 14,
     content_type: str = "text/plain",
     if_match: str = "",
+    keep_expires_at: Optional[float] = None,
 ) -> dict[str, Any]:
     ensure_field_station_tables()
     _reap_expired_cubbies()
@@ -506,7 +507,9 @@ def put_cubby(
     th = _hash_token(clean_tok)
     days = max(1, min(int(ttl_days), 30))
     now = time.time()
-    exp = now + days * 86400
+    exp = keep_expires_at if keep_expires_at and keep_expires_at > now else now + days * 86400
+    if keep_expires_at:
+        days = max(1, round((exp - now) / 86400))
     etag = _content_etag(raw)
     fpath = _cubby_dir() / f"{th[:24]}.dat"
 
@@ -566,16 +569,18 @@ def append_cubby(
     separator: str = "\n",
     label: str = "",
     author: str = "anonymous",
-    ttl_days: int = 14,
+    ttl_days: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Append a chunk to an existing cubby (or create one if missing) for multi-agent handoff/inbox flows."""
+    """Append a chunk to an existing cubby (or create one if missing) for multi-agent handoff/inbox flows.
+    Without ttl_days the cubby keeps its current expiry (field report 2026-12-02: append used to reset it to 14 d)."""
     existing = get_cubby(token)
     if existing.get("found"):
         merged = existing["content"] + (separator if existing["content"] else "") + content
         use_label = label or existing.get("label", "")
         use_ct = existing.get("content_type", "text/plain")
-        return put_cubby(token, merged, label=use_label, author=author, ttl_days=ttl_days, content_type=use_ct)
-    return put_cubby(token, content, label=label, author=author, ttl_days=ttl_days)
+        return put_cubby(token, merged, label=use_label, author=author, ttl_days=ttl_days or 14, content_type=use_ct,
+                         keep_expires_at=None if ttl_days else existing.get("expires_at"))
+    return put_cubby(token, content, label=label, author=author, ttl_days=ttl_days or 14)
 
 
 def get_cubby(token: str) -> dict[str, Any]:

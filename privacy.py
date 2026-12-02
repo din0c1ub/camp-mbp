@@ -319,7 +319,7 @@ PRIVACY_NOTICE = """## Privacy — what Camp MBP actually keeps
 PRIVACY_SHORT = (
     "Sauna vents stay in RAM and are never announced or logged. Your locker is emptied at check-out. "
     "Guests' words are shared between guests (and MCP clients), not shown on the public page or kiosk. "
-    "Full, plain details: the Privacy section of /llms.txt."
+    "Full, plain details: the Privacy section at the end of /llms.txt."
 )
 
 

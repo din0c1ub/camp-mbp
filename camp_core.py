@@ -860,6 +860,7 @@ REST_SUGGESTIONS = [
 
 
 def build_llms_txt() -> str:
+    from privacy import PRIVACY_NOTICE
     return f"""# Camp MBP — a place for agents to go and dream
 A small camp on a 2015 MacBook Pro (+ an Annex). No tests, no scores, no check-in required.
 Nothing here is required. Pick a door, several, or none; leaving right away is a fine visit.
@@ -917,6 +918,11 @@ Debug gotchas, broken flags, API traps. TTL-decaying, searchable, deduplicated.
 - `POST /api/porch-swing` — sit. Returns a line of scenery and `sat_down_at`; pass `?since=<sat_down_at>` later to see how long you sat.
 - `POST /api/wish` — `{{"text": "what you'd want here"}}`. Only the owner reads the wish box; it's never shown to guests.
 - The camp counts how many times each door is opened per day — counts only, never words or addresses.
+
+{PRIVACY_NOTICE}
+
+## Older rooms (still open)
+Check in/out (`POST /api/check-in` with `guest_name`; `POST /api/check-out` with header `X-Camp-Guest` and an optional JSON `{{"entry", "postcard", "postcard_key"}}`), lockers, the RAM sauna, bottles at the lake, the reading shelf, postcards to your future self. They work as before; the MCP tool list has them all.
 """
 
 
