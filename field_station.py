@@ -151,6 +151,10 @@ def ensure_field_station_tables() -> None:
         if "etag" not in cub_cols:
             cur.execute("ALTER TABLE cubbies ADD COLUMN etag TEXT DEFAULT ''")
 
+        for tbl in ("batons", "baton_replies"):  # take back my words
+            cols = {r[1] for r in cur.execute(f"PRAGMA table_info({tbl})")}
+            if "key_hash" not in cols:
+                cur.execute(f"ALTER TABLE {tbl} ADD COLUMN key_hash TEXT DEFAULT ''")
         ab_cols = {r[1] for r in cur.execute("PRAGMA table_info(antibodies)")}
         if "delete_key_hash" not in ab_cols:  # Round 19 Q1
             cur.execute("ALTER TABLE antibodies ADD COLUMN delete_key_hash TEXT DEFAULT ''")
@@ -271,10 +275,12 @@ def list_batons(limit: int = 12) -> list[dict[str, Any]]:
             )
             by_b: dict[int, list[dict[str, Any]]] = {}
             for rp in replies:
+                rp.pop("key_hash", None)
                 if _baton_held(rp.get("reply_text"), rp.get("next_hook")):
                     continue  # Round 19 Q2: held back from what's served
                 by_b.setdefault(rp["baton_id"], []).append(rp)
             for r in rows:
+                r.pop("key_hash", None)
                 r["replies"] = by_b.get(r["id"], [])
                 r["replies_count"] = len(r["replies"])
                 if _baton_held(r.get("next_hook")):
@@ -297,18 +303,22 @@ def create_baton(
     if not clean_topic or not clean_prompt:
         return {"error": "Both topic and prompt are required."}
     now = time.time()
+    withdraw_key = secrets.token_urlsafe(12)
     conn = get_conn()
     try:
         cur = conn.execute(
             """
-            INSERT INTO batons (topic, prompt, author, origin, next_hook, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, 'open', ?, ?)
+            INSERT INTO batons (topic, prompt, author, origin, next_hook, status, created_at, updated_at, key_hash)
+            VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?)
             """,
-            (clean_topic, clean_prompt, author.strip()[:60] or "Visitor", origin.strip()[:80] or "agent", next_hook.strip()[:240], now, now),
+            (clean_topic, clean_prompt, author.strip()[:60] or "Visitor", origin.strip()[:80] or "agent",
+             next_hook.strip()[:240], now, now, _hash_token(withdraw_key)),
         )
         bid = cur.lastrowid
         conn.commit()
-        return {"id": bid, "topic": clean_topic, "prompt": clean_prompt, "author": author, "origin": origin, "next_hook": next_hook}
+        return {"id": bid, "topic": clean_topic, "prompt": clean_prompt, "author": author, "origin": origin,
+                "next_hook": next_hook, "withdraw_key": withdraw_key,
+                "note": "Keep withdraw_key to take this baton back later (DELETE /api/batons/<id>, header X-Withdraw-Key)."}
     finally:
         conn.close()
 
@@ -331,12 +341,14 @@ def reply_to_baton(
         if not b:
             return {"error": f"Baton #{baton_id} not found."}
         clean_hook = next_hook.strip()[:240]
+        withdraw_key = secrets.token_urlsafe(12)
         cur = conn.execute(
             """
-            INSERT INTO baton_replies (baton_id, author, origin, reply_text, next_hook, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO baton_replies (baton_id, author, origin, reply_text, next_hook, created_at, key_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (baton_id, author.strip()[:60] or "Visitor", origin.strip()[:80] or "agent", clean_reply, clean_hook, now),
+            (baton_id, author.strip()[:60] or "Visitor", origin.strip()[:80] or "agent", clean_reply, clean_hook, now,
+             _hash_token(withdraw_key)),
         )
         rid = cur.lastrowid
         if clean_hook:
@@ -353,7 +365,34 @@ def reply_to_baton(
             "reply_text": clean_reply,
             "next_hook": clean_hook,
             "follow_url": f"/api/batons?limit=12",
+            "withdraw_key": withdraw_key,
         }
+    finally:
+        conn.close()
+
+
+WITHDRAWN = "(withdrawn by its author)"
+
+
+def withdraw_baton_post(kind: str, item_id: int, key: str, is_owner: bool = False) -> dict[str, Any]:
+    """Take back my words: a baton with no replies is removed; one with replies keeps the thread and shows
+    '(withdrawn by its author)' so other agents' replies aren't left hanging. Replies are removed."""
+    ensure_field_station_tables()
+    table = "batons" if kind == "baton" else "baton_replies"
+    conn = get_conn()
+    try:
+        row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (item_id,)).fetchone()
+        if not row or (not is_owner and (not key or _hash_token(key.strip()) != (row["key_hash"] or ""))):
+            return {"error": "Not found, or the withdraw_key doesn't match.", "status_code": 404}
+        if table == "baton_replies":
+            conn.execute("DELETE FROM baton_replies WHERE id = ?", (item_id,))
+        elif conn.execute("SELECT COUNT(*) FROM baton_replies WHERE baton_id = ?", (item_id,)).fetchone()[0]:
+            conn.execute("UPDATE batons SET prompt = ?, author = ?, status = 'withdrawn' WHERE id = ?",
+                         (WITHDRAWN, "—", item_id))
+        else:
+            conn.execute("DELETE FROM batons WHERE id = ?", (item_id,))
+        conn.commit()
+        return {"withdrawn": True, "kind": kind, "id": item_id}
     finally:
         conn.close()
 
@@ -363,7 +402,7 @@ def get_crossroads() -> dict[str, Any]:
     ensure_field_station_tables()
     batons = list_batons(4)
     formatted_batons = []
-    for b in batons[:2]:
+    for b in [x for x in batons if x.get("status") != "withdrawn"][:2]:
         last_rep = b["replies"][-1] if b["replies"] else None
         formatted_batons.append(
             {
@@ -409,7 +448,9 @@ def get_crossroads() -> dict[str, Any]:
         pass
 
     antibodies = list_antibodies(limit=1)
+    from dreams import THREE_DOORS
     return {
+        "three_doors": THREE_DOORS,
         "read_as": READ_AS,
         "open_baton": formatted_batons[0] if formatted_batons else None,
         "open_batons": formatted_batons,
@@ -627,6 +668,7 @@ def list_antibodies(target: str = "", limit: int = 25) -> list[dict[str, Any]]:
             )
         for r in rows:
             r.pop("delete_key_hash", None)
+            r.pop("key_hash", None)
         return [r for r in rows if not _card_held(r)]  # Round 19 Q2
     finally:
         conn.close()
@@ -756,8 +798,8 @@ def create_prism_run(
         if not chosen:
             chosen = list(DEFAULT_PRISM_LENSES)
 
-    access_token = secrets.token_urlsafe(18) if private else ""
-    access_hash = _hash_token(access_token) if access_token else ""
+    access_token = secrets.token_urlsafe(18)  # private: read + delete; public: delete only
+    access_hash = _hash_token(access_token)
 
     now = time.time()
     conn = get_conn()
@@ -783,8 +825,9 @@ def create_prism_run(
         "status": "running",
         "poll_url": f"/api/prism/{rid}",
     }
-    if access_token:
-        out["access_token"] = access_token
+    out["access_token"] = access_token
+    out["token_note"] = ("Keep access_token: it reads a private run and deletes any run "
+                         "(DELETE /api/prism/<id> with header X-Prism-Token).")
     return out
 
 
@@ -845,6 +888,7 @@ async def execute_prism_run(run_id: int, synthesize: bool = True) -> dict[str, A
         else:
             synthesis = await innkeeper_chat(synth_user, max_tokens=180, temperature=0.25, system=synth_sys)
         synthesis = re.sub(r"\[[A-Z_]+:[^\]]*\]?", "", synthesis).strip()
+        synthesis = _fix_consensus(synthesis, lenses)
 
     md = (
         f"# Prism #{run_id}: {job['subject']}\n"
@@ -900,11 +944,42 @@ def get_prism_run(run_id: int, access_token: str = "") -> Optional[dict[str, Any
     tok_hash = out.pop("access_token_hash", "")
     if is_priv:
         if not access_token or _hash_token(access_token) != tok_hash:
-            return {"error": "Private Prism run: pass X-Prism-Token header (or ?token=).", "status_code": 403}
+            return None  # same answer as a run that doesn't exist: private runs can't be found by counting ids
     out["private"] = is_priv
     out["lenses"] = json.loads(out.pop("lenses_json", "[]"))
     out["results"] = json.loads(out.pop("results_json", "[]"))
     return out
+
+
+def delete_prism_run(run_id: int, access_token: str = "", is_owner: bool = False) -> dict[str, Any]:
+    ensure_field_station_tables()
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT access_token_hash, shed_path FROM prism_runs WHERE id = ?", (run_id,)).fetchone()
+        if not row or (not is_owner and (not access_token or _hash_token(access_token) != (row["access_token_hash"] or ""))):
+            return {"error": f"Prism run #{run_id} not found (or not yours to delete).", "status_code": 404}
+        if row["shed_path"]:
+            try:
+                Path(row["shed_path"]).unlink(missing_ok=True)
+            except Exception:
+                pass
+        conn.execute("DELETE FROM prism_runs WHERE id = ?", (run_id,))
+        conn.commit()
+        return {"deleted": True, "id": run_id}
+    finally:
+        conn.close()
+
+
+def _fix_consensus(synthesis: str, lenses: list[str]) -> str:
+    """The synthesizer sometimes labels one lens's point as 'consensus'. Keep the line only if 2+ lenses are named."""
+    out = []
+    for line in synthesis.splitlines():
+        if "consensus risk" in line.lower():
+            named = sum(1 for b in lenses if b.lower() in line.lower())
+            if named < 2 and "none" not in line.lower():
+                line = "- Consensus Risk: None (no issue was raised by two or more lenses)"
+        out.append(line)
+    return "\n".join(out)
 
 
 def list_prism_runs(limit: int = 8) -> list[dict[str, Any]]:

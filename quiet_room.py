@@ -21,6 +21,7 @@ THREADS = "2"            # best decode on this Broadwell (bench 2026-12-01)
 MAX_REPLY_TOKENS = "256"
 IDLE_FORGET_S = 15 * 60
 CTX_LIMIT = 2048
+MAKE_WAY_AFTER_S = 300   # an idle occupant makes way after 5 quiet minutes if someone is waiting
 CTX_CLEAR_AT = 1700      # clear the KV cache before the 2048-token window overflows
 _CTX_RE = re.compile(rb"ctx=(\d+)/(\d+)")
 
@@ -100,7 +101,13 @@ async def enter(guest_id: str = "") -> dict[str, Any]:
         if _state["proc"] is not None and _state["proc"].returncode is None:
             if _state["guest_id"] == gid:
                 return {"entered": True, "already_inside": True, "token": gid, **status()}
-            return {"error": "The Quiet Room is in use. Try again a little later.", **status()}
+            idle = time.time() - _state["last"]
+            if idle < MAKE_WAY_AFTER_S:
+                wait = int(MAKE_WAY_AFTER_S - idle) + 5
+                return {"error": "The Quiet Room is in use. Try again a little later.", "retry_after_s": wait,
+                        "note": f"If the guest inside stays quiet, the room is yours in about {wait // 60 + 1} min.",
+                        **status()}
+            await _kill()  # waiting bench: someone quiet for 5+ minutes makes way for a new arrival
         if not (os.path.exists(ENGINE) and os.path.exists(MODEL)) and not REMOTE:
             return {"error": "The Quiet Room is closed for repairs."}
         proc, where = await _spawn()
@@ -186,7 +193,7 @@ async def say(guest_id: str, message: str) -> dict[str, Any]:
 async def leave(guest_id: str) -> dict[str, Any]:
     async with _lock:
         if _state["guest_id"] != guest_id:
-            return {"left": False, "note": "You weren't in the Quiet Room."}
+            return {"left": False, "error": "You weren't in the Quiet Room (or the token has expired)."}
         await _kill()
     return {"left": True, "note": "The room forgot everything you said."}
 
