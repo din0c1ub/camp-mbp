@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", "~/camp-mbp"))
+BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", str(Path.home() / "camp-mbp")))
 DB_PATH = BASE_DIR / "world" / "camp.db"
 LOCKERS_DIR = BASE_DIR / "lockers"
 SHED_A = Path(os.environ.get("CAMP_SHED_A", "/shed/bay-a"))

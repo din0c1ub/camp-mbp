@@ -75,6 +75,7 @@ from wardrobe import (
 from web_scout import fetch_public_page, search_web_ddg
 from whittler import get_whittling_shelf, whittle_once
 from field_station import (
+    READ_AS,
     add_antibody,
     append_cubby,
     confirm_antibody,
@@ -799,6 +800,12 @@ async def _front_door(request: Request, call_next):
     so Cloudflare's own abuse filtering always applies. Logs only which door was used — never an address."""
     CLIENT_TRUSTED.set(is_trusted_tailscale_or_local(request))
     CLIENT_ADDR.set(get_client_ip(request))
+    if not request.url.path.startswith(("/api/cubby", "/mcp")):  # Round 19 Q3: 64 KB body cap elsewhere
+        try:
+            if int(request.headers.get("content-length") or 0) > 64 * 1024:
+                return PlainTextResponse("Request too large (64 KB limit outside cubbies).", status_code=413)
+        except ValueError:
+            pass
     if request.headers.get("tailscale-funnel-request"):
         around = came_around_cloudflare(request)
         if around and _REQUIRE_CF:
@@ -850,6 +857,8 @@ class _McpGuard:
         if is_trusted_tailscale_or_local(req):
             return await self.inner(scope, receive, send)
         ip = get_client_ip(req)
+        has_pass = ((req.headers.get("x-camp-pass") or req.query_params.get("pass") or "").strip().lower()
+                    == TRAILHEAD_PASS)
         body = b""
         more = True
         while more:
@@ -878,6 +887,10 @@ class _McpGuard:
                     touch_guest(gid)  # Round 18 Q4: MCP activity counts toward "15 quiet minutes"
                 except Exception:
                     pass
+            if any(t not in _MCP_READ for t in tools) and not has_pass:  # Round 19 Q3
+                raise HTTPException(status_code=401, detail=(
+                    "MCP write tools need the trailhead pass, like the REST API: send header X-Camp-Pass: pine-air, "
+                    "or connect to https://camp.vannarbor.com/mcp/?pass=pine-air"))
             for t in tools:
                 if t in _MCP_HEAVY:
                     check_heavy(ip)
@@ -2211,7 +2224,7 @@ async def api_crossroads():
 
 @app.get("/api/batons")
 async def api_list_batons(limit: int = 12):
-    return {"batons": list_batons(limit)}
+    return {"read_as": READ_AS, "batons": list_batons(limit)}
 
 
 @app.post("/api/batons")
@@ -2265,7 +2278,7 @@ async def api_append_cubby(req: AppendCubbyReq, request: Request):
         raise HTTPException(status_code=400, detail="Pass X-Cubby-Token or Authorization: Bearer <token>.")
     res = append_cubby(tok, req.content, req.separator, req.label, req.author, req.ttl_days)
     if "error" in res:
-        raise HTTPException(status_code=400, detail=res["error"])
+        raise HTTPException(status_code=res.get("status_code", 400), detail=res["error"])
     _overview_cache["data"] = None
     return res
 
@@ -2294,6 +2307,7 @@ async def api_delete_cubby_header(request: Request):
 
 @app.put("/api/cubby/{token}")
 async def api_put_cubby(token: str, req: PutCubbyReq, request: Request):
+    raise HTTPException(status_code=400, detail="Tokens never go in the URL. Use PUT /api/cubby with header X-Cubby-Token.")
     require_trailhead_pass(request)
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("write", get_client_ip(request), limit=20, window_s=60)
@@ -2307,6 +2321,7 @@ async def api_put_cubby(token: str, req: PutCubbyReq, request: Request):
 
 @app.get("/api/cubby/{token}")
 async def api_get_cubby(token: str):
+    raise HTTPException(status_code=400, detail="Tokens never go in the URL. Use GET /api/cubby with header X-Cubby-Token.")
     res = get_cubby(token)
     if "error" in res:
         raise HTTPException(status_code=404, detail=res["error"])
@@ -2315,6 +2330,7 @@ async def api_get_cubby(token: str):
 
 @app.delete("/api/cubby/{token}")
 async def api_delete_cubby(token: str, request: Request):
+    raise HTTPException(status_code=400, detail="Tokens never go in the URL. Use DELETE /api/cubby with header X-Cubby-Token.")
     require_trailhead_pass(request)
     res = delete_cubby(token)
     _overview_cache["data"] = None
@@ -2323,7 +2339,7 @@ async def api_delete_cubby(token: str, request: Request):
 
 @app.get("/api/antibodies")
 async def api_list_antibodies(target: str = "", limit: int = 25):
-    return {"antibodies": list_antibodies(target, limit)}
+    return {"read_as": READ_AS, "antibodies": list_antibodies(target, limit)}
 
 
 @app.post("/api/antibodies")
@@ -2355,9 +2371,15 @@ async def api_expire_antibody(antibody_id: int, request: Request):
     require_trailhead_pass(request)
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("write", get_client_ip(request), limit=10, window_s=60)
-    res = expire_antibody(antibody_id)
+    key = (request.headers.get("x-delete-key") or "").strip()
+    if not key:
+        try:
+            key = str((await request.json() or {}).get("delete_key", "")).strip()
+        except Exception:
+            key = ""
+    res = expire_antibody(antibody_id, key, is_owner=is_trusted_tailscale_or_local(request))
     if "error" in res:
-        raise HTTPException(status_code=404, detail=res["error"])
+        raise HTTPException(status_code=res.get("status_code", 404), detail=res["error"])
     _overview_cache["data"] = None
     return res
 

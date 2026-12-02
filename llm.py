@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 import httpx
 
-BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", "~/camp-mbp"))
+BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", str(Path.home() / "camp-mbp")))
 BITNET_URL = os.environ.get("CAMP_BITNET_URL", "http://127.0.0.1:8081")
 WARDROBE_URL = os.environ.get("CAMP_WARDROBE_URL", os.environ.get("CAMP_DREAMER_URL", "http://127.0.0.1:8082"))
 DEFAULT_WARDROBE_BODY = "qwen3-4b"
