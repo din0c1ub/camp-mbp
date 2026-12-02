@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.db
+*.sqlite
+*.sqlite3
+.env
+.env.*
+.DS_Store
+cubbies/
+lockers/
+HANDOFF_TO_OPUS.md
