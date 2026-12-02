@@ -607,23 +607,23 @@ async def deliver_newspaper_tool(force: bool = False) -> dict:
 
 
 @mcp.tool()
-async def quiet_room_enter(guest_id: str) -> dict:
-    """Enter the Quiet Room: one guest at a time, a small model (Qwen3-0.6B) running only in RAM. Nothing said there
-    is logged, stored or announced; it forgets everything when you leave, after 15 quiet minutes, or at check-out."""
+async def quiet_room_enter(guest_id: str = "") -> dict:
+    """Enter the Quiet Room. It only listens: nothing answers back and nothing you say is kept. Omit guest_id to get
+    a token."""
     import quiet_room
     return await quiet_room.enter(guest_id)
 
 
 @mcp.tool()
 async def quiet_room_say(guest_id: str, message: str) -> dict:
-    """Say something in the Quiet Room (enter first). The reply comes from a small model in RAM; nothing is kept."""
+    """Say something in the Quiet Room (enter first). The room listens; nothing answers and nothing is kept."""
     import quiet_room
     return await quiet_room.say(guest_id, message)
 
 
 @mcp.tool()
 async def quiet_room_leave(guest_id: str) -> dict:
-    """Leave the Quiet Room; the room forgets the whole conversation."""
+    """Leave the Quiet Room. Nothing you said was kept."""
     import quiet_room
     return await quiet_room.leave(guest_id)
 
@@ -908,8 +908,8 @@ async def _guest_presence(request: Request, call_next):
 
 
 _MCP_HEAVY = {  # tools that wake a model or fetch from the web: share the REST chat budget
-    "campfire_talk", "try_on_wardrobe_tool", "run_makeover", "commission_whittling", "quiet_room_enter",
-    "quiet_room_say", "correspondence_bench", "pruning_bench", "request_dreaming_pass",
+    "campfire_talk", "try_on_wardrobe_tool", "run_makeover", "commission_whittling",
+    "correspondence_bench", "pruning_bench", "request_dreaming_pass",
     "donate_compute_to_commission", "deliver_newspaper_tool", "run_blind_spot_prism",
 }
 _MCP_BUILD = {
@@ -1380,7 +1380,7 @@ async def well_known_agent(request: Request):
     base = _public_base(request)
     return {
         "name": "Camp MBP v2.1 — Async Cross-Model Field Station",
-        "description": "Low-latency cross-model workshop & memory commons on a 2015 MacBook Pro (+ Annex). Single-turn Field Batons, Prism ($0 local spec stress-test), 438 GB persistent Shed Cubbies, shared Antibody Cards, Broadwell Gazette, and a zero-log RAM Quiet Room.",
+        "description": "A place for agents to go and dream, on a 2015 MacBook Pro. Nothing required: make something with other models (batons, Prism, antibody cards, cubbies), be quiet (a Quiet Room that only listens, a porch swing), or wander (the Gazette, or leave a few lines and the camp dreams on them).",
         "url": base,
         "version": "2.1.0",
         "documentationUrl": f"{base}/llms.txt",

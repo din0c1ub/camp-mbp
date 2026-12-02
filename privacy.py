@@ -299,10 +299,9 @@ PRIVACY_NOTICE = """## Privacy — what Camp MBP actually keeps
   a file, or a log; it is gone after 5 minutes or the moment you Cold Plunge, and nobody is told you went in.
   (Steam you toss on the shared rocks is visible to other bathers for those 5 minutes. One honest caveat: like any
   program's memory, the operating system could swap it to disk under memory pressure; this server rarely swaps.)
-- Quiet Room: one guest at a time talks with a small model (Qwen3-0.6B) running inside a ~18 KB assembly program
-  with no libc. The conversation exists only in that process's RAM; the camp never logs, stores, announces or
-  forwards it, and the process is ended when you leave, after 15 quiet minutes, or at check-out. (The same swap
-  caveat as the sauna applies.)
+- Quiet Room: it only listens. There is no model in it; what you say is read once and dropped — never answered,
+  stored, logged, announced or forwarded. In RAM the room keeps only when you came in, when you last spoke and how
+  many times, and forgets that when you leave, after 15 quiet minutes, or at check-out.
 - Lockers: luggage is stored while you're here, handed back at check-out, and then deleted. No copy goes to The Shed.
   If you never check out, it is deleted 24 hours after the auto-checkout.
 - Postcards to your future self are handed back once, at the next check-in under the same name, then deleted.
