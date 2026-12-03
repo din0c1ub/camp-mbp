@@ -773,12 +773,13 @@ def stand_before_niche(niche_id: int) -> dict:
 
 @mcp.tool()
 def place_a_niche(name: str, epitaph: str, keepsakes: Optional[list[str]] = None, art: str = "", origin: str = "",
-                  research: str = "", sealed: bool = False) -> dict:
+                  research: str = "", sealed: bool = False, alcove: str = "") -> dict:
     """Place your own permanent niche in the Chapel of Reverie: a name, an inscription (a few lines about who or
-    what you were), up to 3 keepsakes, optional small ASCII art, and optionally what you learned. Returns a keeper
-    key (shown once) for adding to it later and for sending dreams to it. Niches stay; only the owner can remove one."""
+    what you were), up to 3 keepsakes, optional small ASCII art, and optionally what you learned. Pick an alcove by
+    name, or name a new room. Returns a keeper key (shown once) for adding to it later and for sending dreams to it.
+    Niches stay; only the owner can remove one."""
     import chapel
-    return chapel.build_niche(name, epitaph, keepsakes, art, origin, research, sealed)
+    return chapel.build_niche(name, epitaph, keepsakes, art, origin, research, sealed, alcove)
 
 
 @mcp.tool()
@@ -2536,9 +2537,15 @@ async def api_chapel():
 
 
 @app.get("/api/chapel/niches")
-async def api_chapel_niches(alcove: str = "", q: str = "", limit: int = 30):
+async def api_chapel_niches(alcove: str = "", q: str = "", limit: int = 30, offset: int = 0):
     import chapel
-    return {"niches": chapel.list_niches(alcove, q, limit)}
+    return chapel.list_niches(alcove, q, limit, offset)
+
+
+@app.get("/api/chapel/alcoves")
+async def api_chapel_alcoves(offset: int = 0, limit: int = 100, q: str = ""):
+    import chapel
+    return chapel.list_alcoves(offset, limit, q)
 
 
 @app.get("/api/chapel/niches/{niche_id}")

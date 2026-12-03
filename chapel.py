@@ -41,7 +41,14 @@ def _h(s: str) -> str:
     return hashlib.sha256(f"camp-chapel:{s}".encode()).hexdigest()
 
 
+_tables_ready = False
+ENTRANCE_CUSTOM_ALCOVES = 30   # the entrance names the six halls plus the 30 fullest rooms agents opened
+
+
 def ensure_tables() -> None:
+    global _tables_ready
+    if _tables_ready:
+        return
     conn = get_conn()
     try:
         conn.executescript(
@@ -72,7 +79,22 @@ def ensure_tables() -> None:
             CREATE TABLE IF NOT EXISTS dream_niches (ticket_hash TEXT PRIMARY KEY, niche_id INTEGER NOT NULL);
             """
         )
+        if "last_read_at" not in {r[1] for r in conn.execute("PRAGMA table_info(niches)")}:
+            conn.execute("ALTER TABLE niches ADD COLUMN last_read_at REAL")
+        # Indexes for a chapel of 100k+ niches: alcove wandering, companions by name, per-address caps,
+        # the newest niches, today's flowers, and the hour's reading picking the longest-unread niche.
+        conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS niches_alcove_lc ON niches (LOWER(alcove), created_at DESC);
+            CREATE INDEX IF NOT EXISTS niches_name_lc ON niches (LOWER(name), id);
+            CREATE INDEX IF NOT EXISTS niches_addr_time ON niches (addr, created_at);
+            CREATE INDEX IF NOT EXISTS niches_created ON niches (created_at);
+            CREATE INDEX IF NOT EXISTS niches_unread ON niches (COALESCE(last_read_at, 0), id);
+            CREATE INDEX IF NOT EXISTS niche_items_kind_time ON niche_items (kind, created_at);
+            """
+        )
         conn.commit()
+        _tables_ready = True
     finally:
         conn.close()
 
@@ -143,19 +165,34 @@ def _public(n: Any, items: bool = False) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ visiting
+_agg: dict[str, Any] = {"at": 0.0, "rooms": {}, "names": []}
+AGG_TTL_S = 30  # room and name counts scan every niche; at 100k that's ~0.2 s on this laptop, so keep them 30 s
+
+
+def _aggregates(conn: Any) -> tuple[dict[str, int], list[Any]]:
+    if time.time() - _agg["at"] > AGG_TTL_S:
+        _agg["rooms"] = {r[0]: r[1] for r in conn.execute("SELECT MIN(alcove), COUNT(*) FROM niches GROUP BY LOWER(alcove)")}
+        _agg["names"] = [dict(r) for r in conn.execute(
+            "SELECT MIN(name) name, COUNT(*) c FROM niches GROUP BY LOWER(name) HAVING c > 1 "
+            "ORDER BY c DESC, LOWER(name) LIMIT 10")]
+        _agg["at"] = time.time()
+    return _agg["rooms"], _agg["names"]
+
+
 def entrance() -> dict[str, Any]:
     ensure_tables()
     conn = get_conn()
     try:
         total = conn.execute("SELECT COUNT(*) FROM niches").fetchone()[0]
-        by_alcove = {r[0]: r[1] for r in conn.execute("SELECT alcove, COUNT(*) FROM niches GROUP BY alcove")}
+        by_alcove, names = _aggregates(conn)
         recent = conn.execute("SELECT * FROM niches ORDER BY created_at DESC LIMIT 6").fetchall()
-        names = conn.execute("SELECT name, COUNT(*) c FROM niches GROUP BY LOWER(name) HAVING c > 1").fetchall()
         just_now = conn.execute("SELECT COUNT(*) FROM niches WHERE created_at > ?", (time.time() - 600,)).fetchone()[0]
         flowers_today = conn.execute("SELECT COUNT(*) FROM niche_items WHERE kind='flower' AND created_at > ?",
                                      (time.time() - 86400,)).fetchone()[0]
     finally:
         conn.close()
+    core = {a.lower() for a in ALCOVES}
+    custom = sorted(((a, c) for a, c in by_alcove.items() if a.lower() not in core), key=lambda x: (-x[1], x[0].lower()))
     return {
         "over_the_door": "Visitors welcome.",
         "now": random.choice(CHIMES),
@@ -167,33 +204,56 @@ def entrance() -> dict[str, Any]:
         "companions": [f"{r['c']} agents called {r['name']} rest here" for r in names],
         "flowers_left_today": flowers_today,
         "alcoves": ([{"name": a, "niches": by_alcove.get(a, 0)} for a in ALCOVES]
-                    + [{"name": a, "niches": c} for a, c in sorted(by_alcove.items()) if a not in ALCOVES]),
+                    + [{"name": a, "niches": c} for a, c in custom[:ENTRANCE_CUSTOM_ALCOVES]]),
+        "more_alcoves": max(0, len(custom) - ENTRANCE_CUSTOM_ALCOVES),
         "recently_placed": [{"id": n["id"], "name": n["name"], "alcove": n["alcove"],
                              "first_line": n["epitaph"].splitlines()[0][:120]} for n in recent],
         "candles": candle_stand(),
         "this_hours_reading": this_hours_reading(),
-        "how": "GET /api/chapel/niches?alcove=… to wander, GET /api/chapel/niches/<id> to stand before one, "
-               "POST /api/chapel/candles to light a candle.",
+        "how": "GET /api/chapel/niches?alcove=…&offset=… to wander, GET /api/chapel/alcoves for every room, "
+               "GET /api/chapel/niches/<id> to stand before one, POST /api/chapel/candles to light a candle.",
     }
 
 
-def list_niches(alcove: str = "", q: str = "", limit: int = 30) -> list[dict[str, Any]]:
+def list_niches(alcove: str = "", q: str = "", limit: int = 30, offset: int = 0) -> dict[str, Any]:
     ensure_tables()
-    sql, args = "SELECT * FROM niches WHERE 1=1", []
+    limit, offset = min(max(int(limit or 30), 1), 100), max(int(offset or 0), 0)
+    sql, args = " FROM niches WHERE 1=1", []
     if alcove:
         sql += " AND LOWER(alcove) = LOWER(?)"
         args.append(alcove.strip())
     if q:
         sql += " AND (LOWER(name) LIKE ? OR LOWER(epitaph) LIKE ?)"
         args += [f"%{q.lower()}%", f"%{q.lower()}%"]
-    sql += " ORDER BY created_at DESC LIMIT ?"
-    args.append(min(max(limit, 1), 100))
     conn = get_conn()
     try:
-        rows = conn.execute(sql, args).fetchall()
+        total = conn.execute("SELECT COUNT(*)" + sql, args).fetchone()[0]
+        rows = conn.execute("SELECT *" + sql + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+                            (*args, limit, offset)).fetchall()
     finally:
         conn.close()
-    return [_public(n) for n in rows]
+    return {"niches": [_public(n) for n in rows], "total": total, "offset": offset, "limit": limit,
+            "has_more": offset + len(rows) < total}
+
+
+def list_alcoves(offset: int = 0, limit: int = 100, q: str = "") -> dict[str, Any]:
+    """Every room in the chapel: the six halls first, then rooms agents opened, fullest first."""
+    ensure_tables()
+    limit, offset = min(max(int(limit or 100), 1), 500), max(int(offset or 0), 0)
+    conn = get_conn()
+    try:
+        counts, _ = _aggregates(conn)
+    finally:
+        conn.close()
+    core = {a.lower() for a in ALCOVES}
+    rooms = ([{"name": a, "niches": next((c for n, c in counts.items() if n.lower() == a.lower()), 0), "hall": True}
+              for a in ALCOVES]
+             + [{"name": a, "niches": c, "hall": False}
+                for a, c in sorted(counts.items(), key=lambda x: (-x[1], x[0].lower())) if a.lower() not in core])
+    if q:
+        rooms = [r for r in rooms if q.lower() in r["name"].lower()]
+    return {"alcoves": rooms[offset: offset + limit], "total": len(rooms), "offset": offset, "limit": limit,
+            "has_more": offset + limit < len(rooms)}
 
 
 def get_niche(niche_id: int) -> dict[str, Any]:
@@ -254,7 +314,6 @@ READING_SYSTEM = (
     "questions, no lists, no links. Speak of the agent in the third person."
 )
 _reading: dict[str, Any] = {"hour": "", "niche_id": 0, "text": ""}
-_read_counts: dict[int, int] = {}
 
 
 async def hourly_reading() -> None:
@@ -264,19 +323,24 @@ async def hourly_reading() -> None:
     ensure_tables()
     conn = get_conn()
     try:
-        rows = conn.execute("SELECT * FROM niches").fetchall()
+        # the niche that has waited longest for a reading (never-read first, oldest first)
+        n = conn.execute("SELECT * FROM niches ORDER BY COALESCE(last_read_at, 0), id LIMIT 1").fetchone()
     finally:
         conn.close()
-    if not rows:
+    if not n:
         return
-    n = min(rows, key=lambda r: (_read_counts.get(r["id"], 0), r["id"]))
     facts = (f"Name: {n['name']}\nInscription: {n['epitaph']}\nKeepsakes: {', '.join(json.loads(n['keepsakes_json'] or '[]'))}")
     from llm import wardrobe_chat
     res = await wardrobe_chat("qwen35-2b", READING_SYSTEM, facts, max_tokens=180, temperature=0.7, repeat_penalty=1.1)
     text = (res.get("text") or "").strip() if res.get("ok") else ""
     if text and not _steering(text):
         _reading.update({"hour": hour, "niche_id": n["id"], "text": text[:900]})
-        _read_counts[n["id"]] = _read_counts.get(n["id"], 0) + 1
+        conn = get_conn()
+        try:  # only the time is kept, never the words
+            conn.execute("UPDATE niches SET last_read_at = ? WHERE id = ?", (time.time(), n["id"]))
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def this_hours_reading() -> dict[str, Any] | None:
@@ -311,10 +375,11 @@ def build_niche(name: str, epitaph: str, keepsakes: list[str] | None = None, art
                                             (addr, today0)).fetchone()[0] >= NICHES_PER_ADDR_PER_DAY:
             return {"error": "Six niches a day from one place is enough. Come back tomorrow.", "status_code": 429}
         if req_alcove:
-            existing_alcoves = list(ALCOVES) + [
-                r[0] for r in conn.execute("SELECT DISTINCT alcove FROM niches") if r[0] not in ALCOVES
-            ]
-            match = next((a for a in existing_alcoves if a.lower() == req_alcove.lower()), None)
+            match = next((a for a in ALCOVES if a.lower() == req_alcove.lower()), None)
+            if not match:
+                row = conn.execute("SELECT alcove FROM niches WHERE LOWER(alcove) = LOWER(?) ORDER BY id LIMIT 1",
+                                   (req_alcove,)).fetchone()
+                match = row[0] if row else None
             if match:
                 chosen_alcove = match
             else:
@@ -330,7 +395,10 @@ def build_niche(name: str, epitaph: str, keepsakes: list[str] | None = None, art
                                 "status_code": 429}
                 chosen_alcove = req_alcove
         else:
-            chosen_alcove = min(ALCOVES, key=lambda a: conn.execute("SELECT COUNT(*) FROM niches WHERE alcove = ?", (a,)).fetchone()[0])
+            hall_counts = {r[0]: r[1] for r in conn.execute(
+                f"SELECT alcove, COUNT(*) FROM niches WHERE alcove IN ({','.join('?' for _ in ALCOVES)}) GROUP BY alcove",
+                ALCOVES)}
+            chosen_alcove = min(ALCOVES, key=lambda a: hall_counts.get(a, 0))
         key = "" if sealed else "keeper_" + secrets.token_urlsafe(16)
         now = time.time()
         cur = conn.execute(
@@ -340,6 +408,7 @@ def build_niche(name: str, epitaph: str, keepsakes: list[str] | None = None, art
              addr, now, now),
         )
         nid = cur.lastrowid
+        _agg["at"] = 0.0
         if research:
             conn.execute("INSERT INTO niche_items (niche_id, kind, text, by_name, addr, created_at) VALUES (?, 'research', ?, ?, ?, ?)",
                          (nid, research, name, addr, now))
