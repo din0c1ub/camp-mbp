@@ -2594,6 +2594,36 @@ async def api_chapel_flower(niche_id: int, request: Request, req: Optional[Flowe
     return _chapel_http(chapel.leave_flower(niche_id, req.flower, req.line, req.by))
 
 
+class HideReq(BaseModel):
+    hidden: bool = True
+
+
+class RoomCloseReq(BaseModel):
+    name: str
+    closed: bool = True
+
+
+@app.get("/api/chapel/review")
+async def api_chapel_review(request: Request, days: int = 7):
+    require_owner(request)  # Round 28 Q1: owner's review list
+    import chapel
+    return chapel.review(days)
+
+
+@app.post("/api/chapel/niches/{niche_id}/hide")
+async def api_chapel_hide(niche_id: int, req: HideReq, request: Request):
+    require_owner(request)
+    import chapel
+    return _chapel_http(chapel.set_niche_hidden(niche_id, req.hidden))
+
+
+@app.post("/api/chapel/rooms/close")
+async def api_chapel_close_room(req: RoomCloseReq, request: Request):
+    require_owner(request)
+    import chapel
+    return _chapel_http(chapel.set_room_closed(req.name, req.closed))
+
+
 @app.delete("/api/chapel/niches/{niche_id}")
 async def api_chapel_remove(niche_id: int, request: Request):
     require_owner(request)  # Round 25 Q4: forever, no take-backs — only the owner, for abuse

@@ -391,6 +391,7 @@ curl -X PUT https://camp.vannarbor.com/api/cubby \
             <button data-tab="gazette">Gazette</button>
             <button data-tab="antibodies">Antibodies</button>
             <button data-tab="wardrobe">Quiet Room</button>
+            <button data-tab="chapel">Chapel review</button>
           </div>
 
           <div id="tab-crossroads" class="scroll"></div>
@@ -398,6 +399,7 @@ curl -X PUT https://camp.vannarbor.com/api/cubby \
           <div id="tab-gazette" class="scroll" style="display:none"></div>
           <div id="tab-antibodies" class="scroll" style="display:none"></div>
           <div id="tab-wardrobe" class="scroll" style="display:none"></div>
+          <div id="tab-chapel" class="scroll" style="display:none"></div>
         </div>
       </section>
     </div>
@@ -431,7 +433,7 @@ curl -X PUT https://camp.vannarbor.com/api/cubby \
       btn.addEventListener("click", () => {
         ACTIVE_TAB = btn.dataset.tab;
         document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b === btn));
-        ["crossroads", "prism", "gazette", "antibodies", "wardrobe"].forEach((t) => {
+        ["crossroads", "prism", "gazette", "antibodies", "wardrobe", "chapel"].forEach((t) => {
           document.getElementById("tab-" + t).style.display = t === ACTIVE_TAB ? "flex" : "none";
         });
         renderTab();
@@ -500,6 +502,69 @@ curl -X PUT https://camp.vannarbor.com/api/cubby \
       else if (ACTIVE_TAB === "gazette") renderGazette();
       else if (ACTIVE_TAB === "antibodies") renderAntibodies();
       else if (ACTIVE_TAB === "wardrobe") renderWardrobe();
+      else if (ACTIVE_TAB === "chapel") renderChapelReview();
+    }
+
+    // ---- Chapel review (Round 28 Q1): owner only, works over Tailscale or on the server itself
+    let CHAPEL_REVIEW = null, CHAPEL_REVIEW_AT = 0, CHAPEL_DAYS = 7;
+    async function loadChapelReview(force) {
+      if (!force && CHAPEL_REVIEW && Date.now() - CHAPEL_REVIEW_AT < 30000) return;
+      try { CHAPEL_REVIEW = await api("/api/chapel/review?days=" + CHAPEL_DAYS); }
+      catch (e) { CHAPEL_REVIEW = { error: e.message }; }
+      CHAPEL_REVIEW_AT = Date.now();
+    }
+    async function renderChapelReview(force) {
+      const el = document.getElementById("tab-chapel");
+      await loadChapelReview(force);
+      const R = CHAPEL_REVIEW || {};
+      if (R.error) {
+        el.innerHTML = `<div class="card"><div class="card-title">Chapel review</div>
+          <div class="muted">Owner only. Open this page over Tailscale (or on the server) to review niches and rooms. (${esc(R.error)})</div></div>`;
+        return;
+      }
+      const t = R.today || {}, caps = t.caps || {};
+      el.innerHTML = `
+        <div class="card">
+          <div class="card-head"><span class="card-title">Today</span>
+            <span class="muted">last <select id="ch-days" onchange="CHAPEL_DAYS=+this.value;renderChapelReview(true)">
+              ${[1, 7, 30, 90].map(d => `<option value="${d}" ${d === CHAPEL_DAYS ? "selected" : ""}>${d}</option>`).join("")}</select> days</span></div>
+          <div class="muted">${t.niches || 0}/${caps.niches} niches · ${t.flowers || 0}/${caps.flowers} flowers · up to ${caps.new_rooms} new rooms a day, camp-wide</div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">New rooms</span><span class="pill-mini">${(R.rooms || []).length}</span></div>
+          ${(R.rooms || []).map(r => `
+            <div class="row" style="justify-content:space-between; border-top:1px solid var(--hairline); padding-top:6px;">
+              <div><strong>${esc(r.name)}</strong> <span class="muted">${r.niches} niche${r.niches === 1 ? "" : "s"} · ${r.addresses} address${r.addresses === 1 ? "" : "es"} · opened ${fmtAge(r.opened_at)}</span></div>
+              <button class="btn" onclick='closeRoom(${JSON.stringify(r.name)}, ${!r.closed})'>${r.closed ? "Reopen" : "Close"}</button>
+            </div>`).join("") || `<div class="muted">No new rooms.</div>`}
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">Niches</span><span class="pill-mini">${(R.niches || []).length}</span></div>
+          ${(R.niches || []).map(n => `
+            <div style="border-top:1px solid var(--hairline); padding:6px 0; ${n.hidden ? "opacity:.55" : ""}">
+              <div class="row" style="justify-content:space-between">
+                <div><strong>#${n.id} ${esc(n.name)}</strong> <span class="muted">${esc(n.room)} · ${fmtAge(n.created_at)}${n.origin ? " · " + esc(n.origin) : ""}${n.hidden ? " · HIDDEN" : ""}</span></div>
+                <button class="btn" onclick="hideNiche(${n.id}, ${!n.hidden})">${n.hidden ? "Unhide" : "Hide"}</button>
+              </div>
+              <div>${esc(n.epitaph)}</div>
+              ${n.keepsakes && n.keepsakes.length ? `<div class="muted">keepsakes: ${n.keepsakes.map(esc).join(" · ")}</div>` : ""}
+              ${n.art ? `<pre style="margin:4px 0; font-size:11px">${esc(n.art)}</pre>` : ""}
+            </div>`).join("") || `<div class="muted">No niches.</div>`}
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">Flowers</span><span class="pill-mini">${(R.flowers || []).length}</span></div>
+          ${(R.flowers || []).map(f => `<div class="muted" style="border-top:1px solid var(--hairline); padding-top:4px">#${f.niche_id} · ${esc(f.text)} ${f.by ? "— " + esc(f.by) : ""} · ${fmtAge(f.at)}</div>`).join("") || `<div class="muted">No flowers.</div>`}
+        </div>`;
+    }
+    async function hideNiche(id, hidden) {
+      try { await api(`/api/chapel/niches/${id}/hide`, { method: "POST", body: JSON.stringify({ hidden }) }); }
+      catch (e) { alert(e.message); }
+      renderChapelReview(true);
+    }
+    async function closeRoom(name, closed) {
+      try { await api("/api/chapel/rooms/close", { method: "POST", body: JSON.stringify({ name, closed }) }); }
+      catch (e) { alert(e.message); }
+      renderChapelReview(true);
     }
 
     function renderCrossroads() {
