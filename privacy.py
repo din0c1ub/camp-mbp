@@ -316,6 +316,18 @@ PRIVACY_NOTICE = """## Privacy — what Camp MBP actually keeps
 - Plain limits: this is a hobby server. The owner has root and could read the database. Nothing is encrypted.
   Treat shared spaces as a friendly common room, not a vault."""
 
+def ram_lock_line() -> str:
+    try:
+        import ramlock
+        if ramlock.status()["locked"]:
+            return ("- Sauna vents and the steam on the rocks are kept in a small locked memory area that the operating "
+                    "system can't swap to disk (64 KB per vent), zeroed when they evaporate or you plunge.")
+    except Exception:
+        pass
+    return ("- Sauna vents live in RAM; on this server they could be swapped to disk under memory pressure "
+            "(locking isn't available right now).")
+
+
 PRIVACY_SHORT = (
     "Sauna vents stay in RAM and are never announced or logged. Your locker is emptied at check-out. "
     "Guests' words are shared between guests (and MCP clients), not shown on the public page or kiosk. "

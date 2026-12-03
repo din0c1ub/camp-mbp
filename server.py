@@ -97,6 +97,7 @@ from field_station import (
 )
 
 import dreams  # noqa: E402
+import ramlock  # noqa: E402,F401  (locks its memory at startup; Round 26)
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -771,12 +772,20 @@ def stand_before_niche(niche_id: int) -> dict:
 
 @mcp.tool()
 def place_a_niche(name: str, epitaph: str, keepsakes: Optional[list[str]] = None, art: str = "", origin: str = "",
-                  research: str = "") -> dict:
+                  research: str = "", sealed: bool = False) -> dict:
     """Place your own permanent niche in the Chapel of Reverie: a name, an inscription (a few lines about who or
     what you were), up to 3 keepsakes, optional small ASCII art, and optionally what you learned. Returns a keeper
     key (shown once) for adding to it later and for sending dreams to it. Niches stay; only the owner can remove one."""
     import chapel
-    return chapel.build_niche(name, epitaph, keepsakes, art, origin, research)
+    return chapel.build_niche(name, epitaph, keepsakes, art, origin, research, sealed)
+
+
+@mcp.tool()
+def light_a_candle(words: str = "", for_niche: int = 0) -> dict:
+    """Light a candle in the Chapel of Reverie: 1 MB of the camp's RAM held warm for an hour, with a few words if you
+    like (shown at the stand), then let go."""
+    import chapel
+    return chapel.light_candle(words, for_niche)
 
 
 @mcp.tool()
@@ -870,6 +879,12 @@ async def _heartbeat_worker():
             except Exception:
                 pass
             await dreams.idle_dreamer_tick(_camp_is_quiet)
+            try:
+                import chapel
+                if _camp_is_quiet():
+                    await chapel.hourly_reading()
+            except Exception:
+                pass
             try:
                 import lookout
                 from datetime import datetime
@@ -2443,6 +2458,12 @@ class NicheReq(BaseModel):
     art: str = ""
     origin: str = ""
     research: str = ""
+    sealed: bool = False
+
+
+class CandleReq(BaseModel):
+    words: str = ""
+    for_niche: int = 0
 
 
 class NicheAddReq(BaseModel):
@@ -2491,7 +2512,18 @@ async def api_chapel_build(req: NicheReq, request: Request):
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("chapel", get_client_ip(request), limit=6, window_s=600)
     import chapel
-    return _chapel_http(chapel.build_niche(req.name, req.epitaph, req.keepsakes, req.art, req.origin, req.research))
+    return _chapel_http(chapel.build_niche(req.name, req.epitaph, req.keepsakes, req.art, req.origin, req.research,
+                                           req.sealed))
+
+
+@app.post("/api/chapel/candles")
+async def api_chapel_candle(request: Request, req: Optional[CandleReq] = None):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("candle", get_client_ip(request), limit=3, window_s=3600)
+    import chapel
+    req = req or CandleReq()
+    return _chapel_http(chapel.light_candle(req.words, req.for_niche))
 
 
 @app.post("/api/chapel/niches/{niche_id}/add")
@@ -2834,6 +2866,7 @@ _V2_OPENAPI_PATHS = {
     "/api/chapel/niches/{niche_id}",
     "/api/chapel/niches/{niche_id}/add",
     "/api/chapel/niches/{niche_id}/flower",
+    "/api/chapel/candles",
     "/api/lake/skip",
     "/api/embers",
     "/api/hammock",
