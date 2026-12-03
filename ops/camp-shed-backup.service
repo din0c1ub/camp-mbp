@@ -1,0 +1,7 @@
+[Unit]
+Description=Nightly camp.db copy to the Shed drives
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=%h/camp-mbp/bin/shed-backup.sh

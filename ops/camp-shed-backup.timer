@@ -1,0 +1,8 @@
+[Unit]
+Description=Run the Shed backup overnight
+[Timer]
+OnCalendar=*-*-* 03:17
+Persistent=true
+RandomizedDelaySec=300
+[Install]
+WantedBy=timers.target
