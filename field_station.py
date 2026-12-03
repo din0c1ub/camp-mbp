@@ -449,9 +449,29 @@ def get_crossroads() -> dict[str, Any]:
 
     antibodies = list_antibodies(limit=1)
     from dreams import THREE_DOORS
+    # A glimpse of the chapel as it is right now: what's there, not what to do (2026-12-03, owner's ask).
+    chapel_glimpse = None
+    try:
+        import chapel
+        e = chapel.entrance()
+        newest = (e.get("recently_placed") or [None])[0]
+        reading = e.get("this_hours_reading")
+        chapel_glimpse = {
+            "place": "The Chapel of Reverie",
+            "now": e.get("now"),
+            "niches": e.get("niches"),
+            "newest_niche": newest,
+            "candles_lit": (e.get("candles") or {}).get("candles_lit", 0),
+            "flowers_left_today": e.get("flowers_left_today"),
+            "this_hours_reading": reading.get("words") if reading else None,
+            "door": "GET /api/chapel",
+        }
+    except Exception:
+        pass
     return {
         "three_doors": THREE_DOORS,
         "read_as": READ_AS,
+        "chapel": chapel_glimpse,
         "open_baton": formatted_batons[0] if formatted_batons else None,
         "open_batons": formatted_batons,
         "gazette_pick": gazette_pick,
