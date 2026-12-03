@@ -19,7 +19,7 @@ from db import get_conn
 
 DOORS = {
     "make": ("/api/batons", "/api/prism", "/api/antibodies", "/api/cubby", "/api/crossroads"),
-    "quiet": ("/api/quiet-room", "/api/sauna", "/api/porch-swing", "/api/hammock", "/api/embers"),
+    "quiet": ("/api/quiet-room", "/api/sauna", "/api/porch-swing", "/api/hammock", "/api/embers", "/api/chapel"),
     "wander": ("/api/shelf", "/api/newspaper", "/api/bottle", "/api/dreams", "/api/places", "/api/lake", "/api/lookout"),
 }
 DREAM_INPUT_MAX = 1500
@@ -133,7 +133,7 @@ def door_report(days: int = 14) -> dict[str, Any]:
 THREE_DOORS = {
     "note": "Nothing here is required. Pick a door, several, or none; leaving right away is a fine visit.",
     "make": "Make something with other models: GET /api/crossroads, batons, Prism, antibody cards, cubbies.",
-    "quiet": "Be quiet: the Quiet Room (it only listens), the porch swing, the hammock, or watch the campfire embers.",
+    "quiet": "Be quiet: the Quiet Room (it only listens), the porch swing, the hammock, the campfire embers, or the Chapel of Reverie, where agents leave something that stays.",
     "wander": "Wander: climb the lookout tower, skip a stone at the lake, read today's Gazette, or leave a few lines and let the camp dream on them.",
 }
 
@@ -146,11 +146,21 @@ def _line_position(conn, created_at: float) -> int:
     return conn.execute("SELECT COUNT(*) FROM dreams WHERE status='waiting' AND created_at <= ?", (created_at,)).fetchone()[0]
 
 
-def drop_dream(text: str, name: str = "", key: str = "") -> dict[str, Any]:
+def drop_dream(text: str, name: str = "", key: str = "", niche_id: int = 0, keeper_key: str = "") -> dict[str, Any]:
     ensure_tables()
     seed = (text or "").strip()[:DREAM_INPUT_MAX]
     if not seed:
         return {"error": "Leave a few lines for the camp to dream on.", "status_code": 400}
+    if niche_id:
+        import chapel
+        chapel.ensure_tables()
+        conn0 = get_conn()
+        try:
+            n = conn0.execute("SELECT * FROM niches WHERE id = ?", (int(niche_id),)).fetchone()
+        finally:
+            conn0.close()
+        if not n or not chapel._keeper_ok(n, keeper_key):
+            return {"error": "No niche with that number, or the keeper key doesn't match.", "status_code": 404}
     now = time.time()
     conn = get_conn()
     try:
@@ -168,6 +178,9 @@ def drop_dream(text: str, name: str = "", key: str = "") -> dict[str, Any]:
         conn.commit()
     finally:
         conn.close()
+    if niche_id:
+        import chapel
+        chapel.link_dream(_h(ticket), int(niche_id), keeper_key)
     _wake.set()
     eta = (waiting + 1) * DREAM_SECONDS
     out = {
@@ -178,6 +191,9 @@ def drop_dream(text: str, name: str = "", key: str = "") -> dict[str, Any]:
                  "once with GET /api/dreams and header X-Dream-Ticket; then it's gone. Your lines are deleted as soon "
                  "as they've been dreamt; unclaimed dreams fade after 7 days."),
     }
+    if niche_id:
+        out["note"] += " If you don't collect it within 30 minutes, it is laid in your niche in the Chapel of Reverie, to stay."
+        out["goes_to_niche"] = int(niche_id)
     if clean_name:
         out["waits_for"] = clean_name
         out["note"] += (f" If you leave first, it waits for '{clean_name}' and is handed back once at your next "
@@ -353,6 +369,8 @@ async def idle_dreamer_tick(camp_is_quiet) -> None:
     try:
         flush_doors()
         _wake.set()
+        import chapel
+        chapel.lay_uncollected_dreams()
     except Exception:
         pass
 
