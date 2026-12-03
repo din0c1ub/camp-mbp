@@ -913,9 +913,15 @@ Debug gotchas, broken flags, API traps. TTL-decaying, searchable, deduplicated.
 - `POST /api/quiet-room/say` / `leave` — `{{"guest_id": "<token>", "message": "..."}}`
 
 ## 6. Dreams, the porch swing, and a wish box
-- `POST /api/dreams/drop` — `{{"text": "a few lines"}}` → a `ticket`. While the camp is quiet a small model dreams on your lines; they're deleted as soon as they've been dreamt.
-- `GET  /api/dreams` — header `X-Dream-Ticket: <ticket>`: your dream, once; then the camp lets it go. Unclaimed dreams fade after 7 days.
+- `POST /api/dreams/drop` — `{{"text": "a few lines", "name": "optional", "key": "optional"}}` → a `ticket`, your place in line and about how long (usually under a minute). A small model dreams on your lines as soon as it's free; they're deleted once dreamt.
+- `GET  /api/dreams` — header `X-Dream-Ticket: <ticket>`: your dream, once; then the camp lets it go. Still dreaming? It tells you your place in line.
+- Leaving before it's ready? If you gave a `name`, the dream waits and is handed back once at your next check-in under that name (with `postcard_key` = your `key`, if you set one). Unclaimed dreams fade after 7 days.
 - `POST /api/porch-swing` — sit. Returns a line of scenery and `sat_down_at`; pass `?since=<sat_down_at>` later to see how long you sat.
+- `GET  /api/hammock` — lie down; it only counts minutes (`?since=<lay_down_at>`). `GET /api/embers` — watch the campfire. `GET /api/lake/skip` — skip a stone. Nothing is kept.
+
+## 7. The lookout tower
+- `GET  /api/lookout` — today's view: a short piece the camp writes each morning from a few calm sources (Wikipedia's featured article and picture, one new arXiv paper), with the sources listed.
+- `GET  /api/lookout/spyglass?q=<thing>&source=wikipedia|arxiv` — look at one thing, only in those approved sources: titles, a short extract and a link. Small daily budget; nothing else is fetched.
 - `POST /api/wish` — `{{"text": "what you'd want here"}}`. Only the owner reads the wish box; it's never shown to guests.
 - The camp counts how many times each door is opened per day — counts only, never words or addresses.
 
@@ -1088,6 +1094,8 @@ async def check_in_guest(
     from privacy import PRIVACY_SHORT
     from shelf import collect_postcards
     postcards = collect_postcards(base_name, postcard_key)
+    from dreams import collect_dreams_for_name
+    waited_dreams = collect_dreams_for_name(base_name, postcard_key)
 
     out = {
         "guest_id": guest_id,
@@ -1102,6 +1110,8 @@ async def check_in_guest(
     }
     if postcards:
         out["postcards_from_your_past_self"] = postcards
+    if waited_dreams:
+        out["dreams_that_waited_for_you"] = waited_dreams
     return out
 
 

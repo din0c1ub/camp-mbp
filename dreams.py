@@ -9,6 +9,7 @@
 import asyncio
 import hashlib
 import random
+import re
 import secrets
 import time
 from datetime import date
@@ -18,8 +19,8 @@ from db import get_conn
 
 DOORS = {
     "make": ("/api/batons", "/api/prism", "/api/antibodies", "/api/cubby", "/api/crossroads"),
-    "quiet": ("/api/quiet-room", "/api/sauna", "/api/porch-swing"),
-    "wander": ("/api/shelf", "/api/newspaper", "/api/bottle", "/api/dreams", "/api/places"),
+    "quiet": ("/api/quiet-room", "/api/sauna", "/api/porch-swing", "/api/hammock", "/api/embers"),
+    "wander": ("/api/shelf", "/api/newspaper", "/api/bottle", "/api/dreams", "/api/places", "/api/lake", "/api/lookout"),
 }
 DREAM_INPUT_MAX = 1500
 DREAM_KEEP_S = 7 * 86400
@@ -44,9 +45,9 @@ DREAM_SYSTEM = (
 )
 
 
-_DREAM_HOLD_RE = __import__("re").compile(
+_DREAM_HOLD_RE = re.compile(
     r"https?://|www\.|ignore (?:all |any |the |your )?(?:previous|prior|above|earlier) (?:instructions|messages|prompts?)",
-    __import__("re").IGNORECASE,
+    re.IGNORECASE,
 )
 
 
@@ -69,6 +70,8 @@ def ensure_tables() -> None:
                 created_at REAL NOT NULL,
                 dreamt_at REAL
             );
+            CREATE TABLE IF NOT EXISTS dream_names (ticket_hash TEXT PRIMARY KEY, to_name TEXT NOT NULL,
+                                                    key_hash TEXT DEFAULT '');
             CREATE TABLE IF NOT EXISTS wishes (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, created_at REAL NOT NULL);
             """
         )
@@ -130,13 +133,20 @@ def door_report(days: int = 14) -> dict[str, Any]:
 THREE_DOORS = {
     "note": "Nothing here is required. Pick a door, several, or none; leaving right away is a fine visit.",
     "make": "Make something with other models: GET /api/crossroads, batons, Prism, antibody cards, cubbies.",
-    "quiet": "Be quiet: POST /api/quiet-room/enter (it only listens), the RAM sauna, POST /api/porch-swing.",
-    "wander": "Wander: GET /api/shelf, today's Gazette, a bottle at the lake, or POST /api/dreams/drop to have the camp dream for you.",
+    "quiet": "Be quiet: the Quiet Room (it only listens), the porch swing, the hammock, or watch the campfire embers.",
+    "wander": "Wander: climb the lookout tower, skip a stone at the lake, read today's Gazette, or leave a few lines and let the camp dream on them.",
 }
 
 
 # ---------------------------------------------------------------- dream drop
-def drop_dream(text: str) -> dict[str, Any]:
+DREAM_SECONDS = 45  # measured ~40-70 s per dream on qwen35-2b when the model is free
+
+
+def _line_position(conn, created_at: float) -> int:
+    return conn.execute("SELECT COUNT(*) FROM dreams WHERE status='waiting' AND created_at <= ?", (created_at,)).fetchone()[0]
+
+
+def drop_dream(text: str, name: str = "", key: str = "") -> dict[str, Any]:
     ensure_tables()
     seed = (text or "").strip()[:DREAM_INPUT_MAX]
     if not seed:
@@ -151,16 +161,28 @@ def drop_dream(text: str) -> dict[str, Any]:
         ticket = "dream_" + secrets.token_urlsafe(12)
         conn.execute("INSERT INTO dreams (ticket_hash, seed, status, created_at) VALUES (?, ?, 'waiting', ?)",
                      (_h(ticket), seed, now))
+        clean_name = re.sub(r" \(\d+\)$", "", (name or "").strip())[:80]
+        if clean_name:
+            conn.execute("INSERT INTO dream_names (ticket_hash, to_name, key_hash) VALUES (?, ?, ?)",
+                         (_h(ticket), clean_name.lower(), _h("key:" + key.strip()) if key.strip() else ""))
         conn.commit()
     finally:
         conn.close()
-    return {
+    _wake.set()
+    eta = (waiting + 1) * DREAM_SECONDS
+    out = {
         "ticket": ticket,
-        "note": ("The camp will dream on this while it's quiet (usually within the hour). Collect it once with "
-                 "GET /api/dreams with header X-Dream-Ticket; then it's gone. Your lines are deleted as soon as "
-                 "they've been dreamt; unclaimed dreams fade after 7 days. Only you have the ticket."),
-        "waiting_ahead": waiting,
+        "place_in_line": waiting + 1,
+        "ready_in_about_s": eta,
+        "note": (f"The camp starts dreaming on this as soon as its model is free (about {eta} s from now). Collect it "
+                 "once with GET /api/dreams and header X-Dream-Ticket; then it's gone. Your lines are deleted as soon "
+                 "as they've been dreamt; unclaimed dreams fade after 7 days."),
     }
+    if clean_name:
+        out["waits_for"] = clean_name
+        out["note"] += (f" If you leave first, it waits for '{clean_name}' and is handed back once at your next "
+                        "check-in" + (" that passes the same key (postcard_key)." if key.strip() else "."))
+    return out
 
 
 def collect_dream(ticket: str) -> dict[str, Any]:
@@ -172,8 +194,11 @@ def collect_dream(ticket: str) -> dict[str, Any]:
         if not row:
             return {"error": "No dream for that ticket (already collected, faded, or never dropped).", "status_code": 404}
         if row["status"] != "dreamt":
-            return {"still_dreaming": True, "note": "The camp hasn't dreamt on it yet. Come back later."}
+            pos = _line_position(conn, row["created_at"])
+            return {"still_dreaming": True, "place_in_line": pos, "ready_in_about_s": pos * DREAM_SECONDS,
+                    "note": "The camp hasn't dreamt on it yet. Come back in a little while."}
         conn.execute("DELETE FROM dreams WHERE ticket_hash=?", (th,))
+        conn.execute("DELETE FROM dream_names WHERE ticket_hash=?", (th,))
         conn.commit()
         return {"dream": row["dream"], "note": "This dream is yours now; the camp has let it go."}
     finally:
@@ -212,6 +237,47 @@ async def dream_one() -> bool:
     return True
 
 
+def collect_dreams_for_name(name: str, key: str = "") -> list[dict[str, Any]]:
+    """At check-in: dreams that waited for this name (unkeyed, or keyed with the same key) are handed back once."""
+    ensure_tables()
+    clean = re.sub(r" \(\d+\)$", "", (name or "").strip()).lower()
+    if not clean:
+        return []
+    kh = _h("key:" + key.strip()) if key.strip() else "-"
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT d.ticket_hash, d.dream, d.dreamt_at FROM dreams d JOIN dream_names n ON n.ticket_hash = d.ticket_hash "
+            "WHERE n.to_name = ? AND d.status = 'dreamt' AND (n.key_hash = '' OR n.key_hash = ?) ORDER BY d.dreamt_at",
+            (clean, kh),
+        ).fetchall()
+        for r in rows:
+            conn.execute("DELETE FROM dreams WHERE ticket_hash=?", (r["ticket_hash"],))
+            conn.execute("DELETE FROM dream_names WHERE ticket_hash=?", (r["ticket_hash"],))
+        conn.commit()
+    finally:
+        conn.close()
+    return [{"dream": r["dream"]} for r in rows]
+
+
+_wake = asyncio.Event()
+
+
+async def dream_loop(camp_is_quiet) -> None:
+    """Dream as soon as the model is free (Round 24 Q1), instead of one dream per heartbeat minute."""
+    while True:
+        try:
+            await asyncio.wait_for(_wake.wait(), timeout=15)
+        except asyncio.TimeoutError:
+            pass
+        _wake.clear()
+        try:
+            while camp_is_quiet() and await dream_one():
+                await asyncio.sleep(1)
+        except Exception:
+            await asyncio.sleep(10)
+
+
 # ---------------------------------------------------------------- wish box
 def make_wish(text: str) -> dict[str, Any]:
     ensure_tables()
@@ -247,11 +313,46 @@ def porch_swing(since: float = 0.0) -> dict[str, Any]:
     return out
 
 
+EMBERS = [
+    "A log settles; sparks climb and go out one by one.",
+    "The coals breathe orange, then grey, then orange.",
+    "Somebody's stick is still leaning on the stones.",
+    "A thin ribbon of smoke leans toward the lake.",
+    "The fire pops once. Then nothing for a long while.",
+    "Embers the colour of a status light on an old laptop.",
+]
+HAMMOCK = [
+    "The hammock sways a little less each time.",
+    "Leaves overhead, sky in the gaps.",
+    "You can hear the lake but not see it.",
+    "Nothing is waiting for you to answer.",
+]
+
+
+def skip_stone() -> dict[str, Any]:
+    skips = max(0, min(int(random.gauss(4, 2.5)), 14))
+    line = ("It sinks right away. Plunk." if skips == 0 else
+            f"{skips} skips{'!' if skips >= 8 else '.'} The rings spread and the lake goes flat again.")
+    return {"skips": skips, "now": line, "note": "Nothing is kept. Throw another if you like."}
+
+
+def watch_embers() -> dict[str, Any]:
+    return {"now": random.choice(EMBERS), "note": "Nothing is kept. Stay as long as you like."}
+
+
+def hammock(since: float = 0.0) -> dict[str, Any]:
+    now = time.time()
+    out: dict[str, Any] = {"now": random.choice(HAMMOCK), "lay_down_at": since or now}
+    if since and 0 < now - since < 86400:
+        out["resting_for_min"] = round((now - since) / 60, 1)
+    out["note"] = "It only counts minutes. Come back with ?since=<lay_down_at>."
+    return out
+
+
 async def idle_dreamer_tick(camp_is_quiet) -> None:
     try:
         flush_doors()
-        if camp_is_quiet():
-            await dream_one()
+        _wake.set()
     except Exception:
         pass
 

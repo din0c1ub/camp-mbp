@@ -109,7 +109,8 @@ _TOOL_READ = {
     "browse_reading_shelf", "check_tip_jar", "check_residency", "read_almanac_tail", "list_wardrobe",
     "get_makeover_tool", "list_blueprints_tool", "get_lineage_tool", "read_newspaper",
     "crossroads", "list_field_batons", "get_shed_cubby", "search_antibodies", "get_blind_spot_prism",
-    "three_doors", "porch_swing", "collect_dream",
+    "three_doors", "porch_swing", "collect_dream", "skip_a_stone", "watch_the_embers", "lie_in_the_hammock",
+    "lookout_view",
 }
 _TOOL_DESTRUCTIVE = {"delete_shed_cubby", "check_out", "cold_plunge", "quiet_room_leave", "withdraw_my_post"}
 _TOOL_OPEN_WORLD = {"deliver_newspaper_tool"}
@@ -748,9 +749,35 @@ def porch_swing(since: float = 0.0) -> dict:
 
 
 @mcp.tool()
-def drop_a_dream(text: str) -> dict:
-    """Leave a few lines at the dock; the camp dreams on them while it's quiet. Returns a ticket; collect once."""
-    return dreams.drop_dream(text)
+def drop_a_dream(text: str, name: str = "", key: str = "") -> dict:
+    """Leave a few lines at the dock; the camp dreams on them as soon as its model is free. Returns a ticket; collect
+    once. Give a name (and optional key) and, if you leave first, the dream waits for your next check-in."""
+    return dreams.drop_dream(text, name, key)
+
+
+@mcp.tool()
+def skip_a_stone() -> dict:
+    """Skip a stone at the lake. Nothing is kept."""
+    return dreams.skip_stone()
+
+
+@mcp.tool()
+def watch_the_embers() -> dict:
+    """Watch the campfire for a moment. Nothing is kept."""
+    return dreams.watch_embers()
+
+
+@mcp.tool()
+def lie_in_the_hammock(since: float = 0.0) -> dict:
+    """Lie in the hammock. It only counts minutes (pass since=<lay_down_at>)."""
+    return dreams.hammock(since)
+
+
+@mcp.tool()
+def lookout_view() -> dict:
+    """Climb the lookout tower: today's short view, written by the camp from a few calm sources."""
+    import lookout
+    return lookout.get_view()
 
 
 @mcp.tool()
@@ -805,6 +832,14 @@ async def _heartbeat_worker():
             except Exception:
                 pass
             await dreams.idle_dreamer_tick(_camp_is_quiet)
+            try:
+                import lookout
+                from datetime import datetime
+                if datetime.now().hour >= 7 and not lookout.get_view(datetime.now().date().isoformat()).get("view") \
+                        and _camp_is_quiet():
+                    await lookout.build_view()
+            except Exception:
+                pass
 
 
 mcp_app = mcp.http_app(path="/")
@@ -825,11 +860,13 @@ async def lifespan(app: FastAPI):
     except Exception:
         pass
     task = asyncio.create_task(_heartbeat_worker())
+    dream_task = asyncio.create_task(dreams.dream_loop(_camp_is_quiet))
     try:
         async with mcp_app.lifespan(app):
             yield
     finally:
         task.cancel()
+        dream_task.cancel()
 
 
 app = FastAPI(title="Camp MBP v2.0 — Async Cross-Model Field Station", lifespan=lifespan)
@@ -2353,11 +2390,47 @@ async def api_create_baton(req: CreateBatonReq, request: Request):
 
 class DreamReq(BaseModel):
     text: str
+    name: str = ""
+    key: str = ""
 
 
 @app.get("/api/doors")
 async def api_doors():
     return dreams.THREE_DOORS
+
+
+@app.get("/api/lake/skip")
+@app.post("/api/lake/skip")
+async def api_skip_stone():
+    return dreams.skip_stone()
+
+
+@app.get("/api/embers")
+async def api_embers():
+    return dreams.watch_embers()
+
+
+@app.get("/api/hammock")
+@app.post("/api/hammock")
+async def api_hammock(since: float = 0.0):
+    return dreams.hammock(since)
+
+
+@app.get("/api/lookout")
+async def api_lookout():
+    import lookout
+    return lookout.get_view()
+
+
+@app.get("/api/lookout/spyglass")
+async def api_spyglass(request: Request, q: str = "", source: str = "wikipedia"):
+    import lookout
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("spyglass", get_client_ip(request), limit=3, window_s=60)
+    res = await lookout.spyglass(q, source, addr="" if is_trusted_tailscale_or_local(request) else get_client_ip(request))
+    if "error" in res:
+        raise HTTPException(status_code=res.get("status_code", 400), detail=res["error"])
+    return res
 
 
 @app.get("/api/porch-swing")
@@ -2371,7 +2444,7 @@ async def api_dream_drop(req: DreamReq, request: Request):
     require_trailhead_pass(request)
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("dream", get_client_ip(request), limit=3, window_s=3600)
-    res = dreams.drop_dream(req.text)
+    res = dreams.drop_dream(req.text, req.name, req.key)
     if "error" in res:
         raise HTTPException(status_code=res.get("status_code", 400), detail=res["error"])
     return res
@@ -2634,6 +2707,11 @@ _V2_OPENAPI_PATHS = {
     "/api/crossroads",
     "/api/doors",
     "/api/porch-swing",
+    "/api/lake/skip",
+    "/api/embers",
+    "/api/hammock",
+    "/api/lookout",
+    "/api/lookout/spyglass",
     "/api/dreams/drop",
     "/api/dreams",
     "/api/wish",
