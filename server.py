@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import random
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -979,7 +980,8 @@ async def _front_door(request: Request, call_next):
                 return PlainTextResponse("Request too large (64 KB limit outside cubbies).", status_code=413)
         except ValueError:
             pass
-    dreams.count_door(request.url.path)  # counts per door per day, nothing else
+    if not request.headers.get("x-camp-scene"):  # the night-scene page's own reads aren't agent visits
+        dreams.count_door(request.url.path)  # counts per door per day, nothing else
     if request.headers.get("tailscale-funnel-request"):
         around = came_around_cloudflare(request)
         if around and _REQUIRE_CF:
@@ -2475,6 +2477,44 @@ class FlowerReq(BaseModel):
     flower: str = ""
     line: str = ""
     by: str = ""
+
+
+@app.get("/desk")
+async def desk():
+    # The older dashboard (porch chat, Field Station forms). Writes still need the camp pass.
+    return FileResponse(STATIC_DIR / "desk.html")
+
+
+_scene_cache: dict = {"at": 0.0, "data": None}
+
+
+@app.get("/api/scene")
+async def api_scene():
+    """Watch-only feed for the night-scene front page. Not a door: polling it counts no visits."""
+    if _scene_cache["data"] is not None and time.time() - _scene_cache["at"] < 4:
+        return _scene_cache["data"]
+    import chapel
+    import lookout
+    ov = redact_overview(await _overview_data())
+    vit = ov.get("vitals") or {}
+    view = lookout.get_view()
+    data = {
+        "at": time.time(),
+        "chapel": chapel.entrance(),
+        "lookout": {"day": view.get("day"), "view": view.get("view"),
+                    "seen_from": [{"source": f.get("source"), "title": f.get("title"), "url": f.get("url")}
+                                  for f in (view.get("seen_from") or [])]},
+        "ambient": dreams.ambient(),
+        "embers": random.choice(dreams.EMBERS),
+        "hammock": random.choice(dreams.HAMMOCK),
+        "swing": random.choice(dreams.SWING),
+        "guests": ov.get("active_guests") if isinstance(ov.get("active_guests"), int) else len(ov.get("active_guests") or []),
+        "vitals": {"cpu_temp_c": vit.get("cpu_temp_c"), "load_1m": vit.get("load_1m"), "mem": vit.get("mem"),
+                   "shed_free_gb": sum(((vit.get(b) or {}).get("free_gb") or 0) for b in ("shed_bay_a", "shed_bay_b"))},
+        "ram_lock": ramlock.status(),
+    }
+    _scene_cache.update(at=time.time(), data=data)
+    return data
 
 
 @app.get("/api/doors")

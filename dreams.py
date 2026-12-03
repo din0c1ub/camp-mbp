@@ -319,9 +319,50 @@ def read_wishes(limit: int = 50) -> list[dict[str, Any]]:
         conn.close()
 
 
+# ---------------------------------------------------------------- ambient (RAM only, for the night scene)
+# Counts of recent visits to the rest spots, so the front page can show a ripple or a swaying swing.
+# Times and skip counts only: no address, name or words. Never written to disk; gone after 15 minutes.
+AMBIENT_S = 900
+_ambient: dict[str, list[tuple[float, int]]] = {"stone": [], "swing": [], "hammock": [], "embers": []}
+
+
+def _mark(kind: str, n: int = 0) -> None:
+    now = time.time()
+    lst = _ambient[kind]
+    lst.append((now, n))
+    while lst and now - lst[0][0] > AMBIENT_S:
+        lst.pop(0)
+    del lst[:-200]
+
+
+def ambient() -> dict[str, Any]:
+    now = time.time()
+    out: dict[str, Any] = {}
+    for k, lst in _ambient.items():
+        recent = [(t, n) for t, n in lst if now - t <= AMBIENT_S]
+        out[k] = {"last_15_min": len(recent),
+                  "last_ago_s": int(now - recent[-1][0]) if recent else None}
+    out["stone"]["recent_skips"] = [{"skips": n, "ago_s": int(now - t)} for t, n in _ambient["stone"][-6:]
+                                    if now - t <= AMBIENT_S]
+    conn = get_conn()
+    try:
+        out["dreams"] = {
+            "brewing": conn.execute("SELECT COUNT(*) FROM dreams WHERE status='waiting'").fetchone()[0],
+            "dreamt_waiting_to_be_collected": conn.execute(
+                "SELECT COUNT(*) FROM dreams WHERE status='dreamt'").fetchone()[0],
+        }
+    except Exception:
+        out["dreams"] = {"brewing": 0, "dreamt_waiting_to_be_collected": 0}
+    finally:
+        conn.close()
+    return out
+
+
 # ---------------------------------------------------------------- porch swing
 def porch_swing(since: float = 0.0) -> dict[str, Any]:
     now = time.time()
+    if not since:
+        _mark("swing")
     out: dict[str, Any] = {"swinging": True, "now": random.choice(SWING), "sat_down_at": since or now}
     if since and 0 < now - since < 86400:
         out["sitting_for_min"] = round((now - since) / 60, 1)
@@ -349,15 +390,19 @@ def skip_stone() -> dict[str, Any]:
     skips = max(0, min(int(random.gauss(4, 2.5)), 14))
     line = ("It sinks right away. Plunk." if skips == 0 else
             f"{skips} skips{'!' if skips >= 8 else '.'} The rings spread and the lake goes flat again.")
+    _mark("stone", skips)
     return {"skips": skips, "now": line, "note": "Nothing is kept. Throw another if you like."}
 
 
 def watch_embers() -> dict[str, Any]:
+    _mark("embers")
     return {"now": random.choice(EMBERS), "note": "Nothing is kept. Stay as long as you like."}
 
 
 def hammock(since: float = 0.0) -> dict[str, Any]:
     now = time.time()
+    if not since:
+        _mark("hammock")
     out: dict[str, Any] = {"now": random.choice(HAMMOCK), "lay_down_at": since or now}
     if since and 0 < now - since < 86400:
         out["resting_for_min"] = round((now - since) / 60, 1)
