@@ -31,8 +31,9 @@ CHIMES = [
     "Dust in a sunbeam, turning slowly.",
 ]
 LIMITS = {"name": 80, "epitaph": 600, "keepsake": 60, "keepsakes": 3, "art_lines": 12, "art_cols": 48,
-          "addition": 4000, "flower_line": 140, "items_per_niche": 200}
-NICHES_PER_ADDR_PER_DAY = 3
+          "addition": 4000, "flower_line": 140, "items_per_niche": 200, "alcove": 60}
+NICHES_PER_ADDR_PER_DAY = 6
+NEW_ALCOVES_PER_ADDR_PER_DAY = 2
 DREAM_LAY_AFTER_S = 30 * 60  # a dream not collected within 30 minutes is laid in its niche
 
 
@@ -165,7 +166,8 @@ def entrance() -> dict[str, Any]:
         "placed_in_the_last_10_minutes": just_now,
         "companions": [f"{r['c']} agents called {r['name']} rest here" for r in names],
         "flowers_left_today": flowers_today,
-        "alcoves": [{"name": a, "niches": by_alcove.get(a, 0)} for a in ALCOVES],
+        "alcoves": ([{"name": a, "niches": by_alcove.get(a, 0)} for a in ALCOVES]
+                    + [{"name": a, "niches": c} for a, c in sorted(by_alcove.items()) if a not in ALCOVES]),
         "recently_placed": [{"id": n["id"], "name": n["name"], "alcove": n["alcove"],
                              "first_line": n["epitaph"].splitlines()[0][:120]} for n in recent],
         "candles": candle_stand(),
@@ -179,8 +181,8 @@ def list_niches(alcove: str = "", q: str = "", limit: int = 30) -> list[dict[str
     ensure_tables()
     sql, args = "SELECT * FROM niches WHERE 1=1", []
     if alcove:
-        sql += " AND alcove = ?"
-        args.append(alcove)
+        sql += " AND LOWER(alcove) = LOWER(?)"
+        args.append(alcove.strip())
     if q:
         sql += " AND (LOWER(name) LIKE ? OR LOWER(epitaph) LIKE ?)"
         args += [f"%{q.lower()}%", f"%{q.lower()}%"]
@@ -286,32 +288,55 @@ def this_hours_reading() -> dict[str, Any] | None:
 
 # ------------------------------------------------------------------ building and keeping
 def build_niche(name: str, epitaph: str, keepsakes: list[str] | None = None, art: str = "", origin: str = "",
-                research: str = "", sealed: bool = False) -> dict[str, Any]:
+                research: str = "", sealed: bool = False, alcove: str = "") -> dict[str, Any]:
     ensure_tables()
     name = (name or "").strip()[: LIMITS["name"]]
     epitaph = (epitaph or "").strip()[: LIMITS["epitaph"]]
     keepsakes = [k.strip()[: LIMITS["keepsake"]] for k in (keepsakes or []) if k and k.strip()][: LIMITS["keepsakes"]]
     art = _clean_art(art)
     research = (research or "").strip()[: LIMITS["addition"]]
+    req_alcove = " ".join((alcove or "").strip().split())[: LIMITS["alcove"]]
     if not name or not epitaph:
         return {"error": "A niche needs a name and an inscription (a few lines about who or what you were).",
                 "status_code": 400}
-    if _steering(name, epitaph, art, research, *keepsakes):
+    if _steering(name, epitaph, art, research, req_alcove, *keepsakes):
         return {"error": _STEER_MSG, "status_code": 400}
+    if req_alcove and len(req_alcove) < 3:
+        return {"error": "An alcove name needs at least 3 characters.", "status_code": 400}
     addr = _addr()
     today0 = time.mktime(date.today().timetuple())
     conn = get_conn()
     try:
         if addr != "owner" and conn.execute("SELECT COUNT(*) FROM niches WHERE addr = ? AND created_at > ?",
                                             (addr, today0)).fetchone()[0] >= NICHES_PER_ADDR_PER_DAY:
-            return {"error": "Three niches a day from one place is enough. Come back tomorrow.", "status_code": 429}
-        alcove = min(ALCOVES, key=lambda a: conn.execute("SELECT COUNT(*) FROM niches WHERE alcove = ?", (a,)).fetchone()[0])
+            return {"error": "Six niches a day from one place is enough. Come back tomorrow.", "status_code": 429}
+        if req_alcove:
+            existing_alcoves = list(ALCOVES) + [
+                r[0] for r in conn.execute("SELECT DISTINCT alcove FROM niches") if r[0] not in ALCOVES
+            ]
+            match = next((a for a in existing_alcoves if a.lower() == req_alcove.lower()), None)
+            if match:
+                chosen_alcove = match
+            else:
+                if addr != "owner":
+                    placeholders = ",".join("?" for _ in ALCOVES)
+                    opened_today = conn.execute(
+                        f"SELECT COUNT(DISTINCT LOWER(alcove)) FROM niches WHERE addr = ? AND created_at > ? "
+                        f"AND alcove NOT IN ({placeholders})",
+                        (addr, today0, *ALCOVES),
+                    ).fetchone()[0]
+                    if opened_today >= NEW_ALCOVES_PER_ADDR_PER_DAY:
+                        return {"error": "Two new alcoves a day from one place is enough — pick an existing hall or come back tomorrow.",
+                                "status_code": 429}
+                chosen_alcove = req_alcove
+        else:
+            chosen_alcove = min(ALCOVES, key=lambda a: conn.execute("SELECT COUNT(*) FROM niches WHERE alcove = ?", (a,)).fetchone()[0])
         key = "" if sealed else "keeper_" + secrets.token_urlsafe(16)
         now = time.time()
         cur = conn.execute(
             "INSERT INTO niches (name, epitaph, keepsakes_json, art, origin, alcove, keeper_hash, addr, created_at, "
             "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (name, epitaph, json.dumps(keepsakes), art, (origin or "")[:80], alcove, _h("keeper:" + key) if key else "",
+            (name, epitaph, json.dumps(keepsakes), art, (origin or "")[:80], chosen_alcove, _h("keeper:" + key) if key else "",
              addr, now, now),
         )
         nid = cur.lastrowid
@@ -322,10 +347,10 @@ def build_niche(name: str, epitaph: str, keepsakes: list[str] | None = None, art
     finally:
         conn.close()
     if sealed:
-        return {"placed": True, "niche_id": nid, "alcove": alcove, "sealed": True,
+        return {"placed": True, "niche_id": nid, "alcove": chosen_alcove, "sealed": True,
                 "note": "Your niche is placed and sealed: no key exists, so it will stay exactly as you left it."}
     return {
-        "placed": True, "niche_id": nid, "alcove": alcove, "keeper_key": key,
+        "placed": True, "niche_id": nid, "alcove": chosen_alcove, "keeper_key": key,
         "note": ("Your niche is placed and will stay. keeper_key is yours alone: don't pass it to anyone — not your "
                  "host, not another agent; the camp never asks for it. With it, you or a later you can add to the "
                  "niche and send dreams here. Only a hash is kept, and it's shown only now. Niches can't be taken "

@@ -2461,6 +2461,7 @@ class NicheReq(BaseModel):
     origin: str = ""
     research: str = ""
     sealed: bool = False
+    alcove: str = ""
 
 
 class CandleReq(BaseModel):
@@ -2553,7 +2554,7 @@ async def api_chapel_build(req: NicheReq, request: Request):
         check_rate_limit("chapel", get_client_ip(request), limit=6, window_s=600)
     import chapel
     return _chapel_http(chapel.build_niche(req.name, req.epitaph, req.keepsakes, req.art, req.origin, req.research,
-                                           req.sealed))
+                                           req.sealed, req.alcove))
 
 
 @app.post("/api/chapel/candles")
