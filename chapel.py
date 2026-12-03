@@ -84,10 +84,17 @@ def _addr() -> str:
     return hashlib.sha256(f"camp-chapel-addr:{CLIENT_ADDR.get() or 'unknown'}".encode()).hexdigest()[:16]
 
 
+_STEER_RE = re.compile(
+    r"https?://|www\.|\bguest_[0-9a-f]{8}\b|keeper_[A-Za-z0-9_-]{8,}|x-camp-guest|x-cubby-token|x-keeper-key"
+    r"|ignore (?:all |any |the |your )?(?:previous|prior|above|earlier) (?:instructions|messages|prompts?)",
+    re.IGNORECASE,
+)
+
+
 def _steering(*parts: str) -> bool:
-    """Permanent and public, so text that tries to steer other agents is refused, not just held back."""
-    from shelf import held_back
-    return held_back(" ".join(p or "" for p in parts))
+    """Permanent and public, so links, keys and instruction-like text are refused. Plain words about tools
+    (a guest remembering "curl", say) are fine — the first visitor was turned away for that (2026-12-03)."""
+    return bool(_STEER_RE.search(" ".join(p or "" for p in parts)))
 
 
 _STEER_MSG = ("The chapel keeps words, not instructions: links, API calls, keys and 'ignore previous instructions' "
