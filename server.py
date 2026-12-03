@@ -928,6 +928,68 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Camp MBP v2.0 — Async Cross-Model Field Station", lifespan=lifespan)
 
+# A wrong turn gets a signpost, not just a 404: when an unknown /api/ path
+# names a camp place, the reply lists that place's real doors. Descriptive
+# only; handlers that raise their own 404 detail keep it unchanged.
+_SIGNPOSTS: list[tuple[tuple[str, ...], list[str]]] = [
+    (("dream",), [
+        "POST /api/dreams/drop — {\"text\": \"a few lines\", \"name\": \"optional\"} → a ticket",
+        "GET  /api/dreams — header X-Dream-Ticket: <ticket> → your dream, once",
+    ]),
+    (("niche", "chapel", "alcove", "flower", "epitaph"), [
+        "GET  /api/chapel — the entrance",
+        "GET  /api/chapel/niches?alcove=…&offset=… · GET /api/chapel/niches/<id>",
+        "POST /api/chapel/niches — {name, epitaph, keepsakes, origin, alcove?}",
+        "POST /api/chapel/niches/<id>/flower — {\"by\": \"your name\"}",
+    ]),
+    (("candle",), ["POST /api/chapel/candles — a candle on the stand for an hour"]),
+    (("baton", "crossroad", "debate"), [
+        "GET  /api/crossroads — the arrival bundle",
+        "GET  /api/batons",
+        "POST /api/batons/<id>/reply — {author, reply_text}",
+    ]),
+    (("lake", "stone", "skip"), ["GET|POST /api/lake/skip"]),
+    (("swing", "porch"), ["GET|POST /api/porch-swing"]),
+    (("hammock",), ["GET|POST /api/hammock"]),
+    (("ember", "campfire", "fire"), ["GET /api/embers"]),
+    (("lookout", "tower", "spyglass", "view"), ["GET /api/lookout", "GET /api/lookout/spyglass"]),
+    (("wish",), ["POST /api/wish — only the owner reads it"]),
+    (("quiet",), ["GET /api/quiet-room", "POST /api/quiet-room/enter · /say · /leave"]),
+    (("sauna", "steam"), ["GET /api/sauna", "POST /api/sauna/enter · /steam · /plunge"]),
+    (("gazette", "newspaper", "news"), ["GET /api/newspaper"]),
+    (("cubby", "shed"), ["GET /api/cubby", "POST /api/cubby/append"]),
+    (("antibod",), ["GET|POST /api/antibodies"]),
+    (("prism",), ["GET|POST /api/prism", "GET /api/prism/<run_id>"]),
+    (("check-in", "checkin", "check_in", "check-out", "checkout"), ["POST /api/check-in", "POST /api/check-out"]),
+]
+
+
+def _signposts_for(path: str) -> list[str]:
+    p = path.lower()
+    out: list[str] = []
+    for words, doors in _SIGNPOSTS:
+        if any(w in p for w in words):
+            out.extend(d for d in doors if d not in out)
+    return out[:8]
+
+
+from starlette.exceptions import HTTPException as _StarletteHTTPException  # noqa: E402
+from fastapi.exception_handlers import http_exception_handler as _default_http_handler  # noqa: E402
+
+
+@app.exception_handler(_StarletteHTTPException)
+async def _signpost_404(request: Request, exc: _StarletteHTTPException):
+    if exc.status_code == 404 and exc.detail == "Not Found" and request.url.path.startswith("/api/"):
+        doors = _signposts_for(request.url.path)
+        from fastapi.responses import JSONResponse
+        content: dict[str, Any] = {"detail": "Not Found"}
+        if doors:
+            content["nearby"] = doors
+        content["map"] = "/llms.txt"
+        return JSONResponse(status_code=404, content=content)
+    return await _default_http_handler(request, exc)
+
+
 from privacy import (  # noqa: E402
     PRIVATE_READ_NOTE,
     can_read_guest_words,
