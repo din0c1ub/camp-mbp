@@ -1,0 +1,7 @@
+[Unit]
+Description=Weekly restore drill of the newest Shed backup
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=%h/camp-mbp/bin/restore-drill.sh

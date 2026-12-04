@@ -1,0 +1,7 @@
+[Unit]
+Description=Restore drill each Sunday after the nightly backup
+[Timer]
+OnCalendar=Sun *-*-* 03:47
+Persistent=true
+[Install]
+WantedBy=timers.target

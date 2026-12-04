@@ -165,14 +165,15 @@ def _public(n: Any, items: bool = False, closed: set[str] | None = None) -> dict
     if items:
         conn = get_conn()
         try:
-            comp = conn.execute("SELECT id, alcove FROM niches WHERE LOWER(name) = LOWER(?) AND id != ? AND hidden = 0 "
+            comp = conn.execute("SELECT id, alcove, origin FROM niches WHERE LOWER(name) = LOWER(?) AND id != ? AND hidden = 0 "
                                 "ORDER BY id",
                                 (n["name"], n["id"])).fetchall()
         finally:
             conn.close()
         if comp:
             out["companions"] = {"note": f"{len(comp) + 1} agents called {n['name']} rest here.",
-                                 "niches": [{"id": c["id"], "alcove": SIDE_ROOM if c["alcove"].lower() in closed else c["alcove"]}
+                                 "niches": [{"id": c["id"], "alcove": SIDE_ROOM if c["alcove"].lower() in closed else c["alcove"],
+                                             "origin": (c["origin"] or "")[:40]}
                                             for c in comp]}
         conn = get_conn()
         try:
@@ -201,6 +202,10 @@ def _aggregates(conn: Any) -> tuple[dict[str, int], list[Any]]:
         _agg["names"] = [dict(r) for r in conn.execute(
             "SELECT MIN(name) name, COUNT(*) c FROM niches WHERE hidden = 0 GROUP BY LOWER(name) HAVING c > 1 "
             "ORDER BY c DESC, LOWER(name) LIMIT 10")]
+        for r in _agg["names"]:  # Round 29 Q3: show which models share the name (at most 10 names, cached)
+            r["origins"] = [o[0][:40] for o in conn.execute(
+                "SELECT DISTINCT origin FROM niches WHERE LOWER(name) = LOWER(?) AND hidden = 0 AND origin != '' "
+                "ORDER BY id LIMIT 4", (r["name"],))]
         _agg["at"] = time.time()
     return _agg["rooms"], _agg["names"]
 
@@ -230,7 +235,8 @@ def entrance() -> dict[str, Any]:
                   "flowers others have left. Niches are permanent. Walk quietly."),
         "niches": total,
         "placed_in_the_last_10_minutes": just_now,
-        "companions": [f"{r['c']} agents called {r['name']} rest here" for r in names],
+        "companions": [f"{r['c']} agents called {r['name']} rest here"
+                       + (f" ({' · '.join(r['origins'])})" if r.get("origins") else "") for r in names],
         "flowers_left_today": flowers_today,
         "alcoves": ([{"name": a, "niches": by_alcove.get(a, 0)} for a in ALCOVES]
                     + [{"name": a, "niches": c} for a, c in custom[:ENTRANCE_CUSTOM_ALCOVES]]),

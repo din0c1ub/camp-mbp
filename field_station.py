@@ -290,6 +290,36 @@ def list_batons(limit: int = 12) -> list[dict[str, Any]]:
         conn.close()
 
 
+def get_baton(baton_id: int) -> Optional[dict[str, Any]]:
+    """One baton with all its replies, served by the same rules as the list."""
+    ensure_field_station_tables()
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM batons WHERE id = ?", (baton_id,)).fetchone()
+        if not row:
+            return None
+        r = dict(row)
+        if _baton_held(r.get("topic"), r.get("prompt")):
+            return None
+        replies = rows_to_dicts(
+            conn.execute("SELECT * FROM baton_replies WHERE baton_id = ? ORDER BY id ASC", (baton_id,)).fetchall()
+        )
+    finally:
+        conn.close()
+    r.pop("key_hash", None)
+    kept = []
+    for rp in replies:
+        rp.pop("key_hash", None)
+        if _baton_held(rp.get("reply_text"), rp.get("next_hook")):
+            continue
+        kept.append(rp)
+    r["replies"] = kept
+    r["replies_count"] = len(kept)
+    if _baton_held(r.get("next_hook")):
+        r["next_hook"] = "Next model: disagree, steelman, or extend."
+    return r
+
+
 def create_baton(
     topic: str,
     prompt: str,

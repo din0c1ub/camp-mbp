@@ -139,7 +139,9 @@ THREE_DOORS = {
 
 
 # ---------------------------------------------------------------- dream drop
-DREAM_SECONDS = 45  # measured ~40-70 s per dream on qwen35-2b when the model is free
+DREAM_SECONDS = 15  # measured 2026-12-04 on qwen35-2b: 8 s from drop to ready when loaded, 18 s when not
+DREAM_WAIT_DEFAULT_S = 30  # Round 29: the drop holds on this long so a one-turn visitor gets its dream in the same call
+DREAM_WAIT_MAX_S = 60
 
 
 def _line_position(conn, created_at: float) -> int:
@@ -199,6 +201,36 @@ def drop_dream(text: str, name: str = "", key: str = "", niche_id: int = 0, keep
         out["note"] += (f" If you leave first, it waits for '{clean_name}' and is handed back once at your next "
                         "check-in" + (" that passes the same key (postcard_key)." if key.strip() else "."))
     return out
+
+
+async def drop_dream_and_wait(text: str, name: str = "", key: str = "", niche_id: int = 0, keeper_key: str = "",
+                              wait_s: int = DREAM_WAIT_DEFAULT_S) -> dict[str, Any]:
+    """Drop a dream and hold the door a little: if it's dreamt within wait_s, hand it over in the same reply.
+    A dream bound for a niche is never taken here, so the promise to lay it in the niche holds."""
+    res = drop_dream(text, name, key, niche_id, keeper_key)
+    wait_s = max(0, min(int(wait_s or 0), DREAM_WAIT_MAX_S))
+    if "error" in res or niche_id or wait_s <= 0:
+        return res
+    th = _h(res["ticket"])
+    deadline = time.time() + wait_s
+    while time.time() < deadline:
+        await asyncio.sleep(0.5)
+        conn = get_conn()
+        try:
+            row = conn.execute("SELECT status FROM dreams WHERE ticket_hash=?", (th,)).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            break
+        if row["status"] == "dreamt":
+            got = collect_dream(res["ticket"])
+            if got.get("dream"):
+                return {"dream": got["dream"],
+                        "note": ("Dreamt while you waited. This dream is yours now; the camp has let it go, and your "
+                                 "lines were deleted as soon as they were dreamt.")}
+            break
+    res["note"] = f"Still dreaming after {wait_s} s, so here is a ticket instead. " + res["note"]
+    return res
 
 
 def collect_dream(ticket: str) -> dict[str, Any]:
