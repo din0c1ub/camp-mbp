@@ -326,7 +326,7 @@ const PANELS = {
 
   chapel: () => { const c = S.chapel; const r = c.this_hours_reading; return `<h2>The Chapel of Reverie</h2>
     <p><em>${esc(c.over_the_door)}</em> ${esc(c.now)}</p><p class="muted">${esc(c.about)}</p>
-    ${r ? `<h3>This hour's reading</h3><div class="card"><p>${esc(r.words)}</p><p class="muted">for niche #${r.for_niche} · gone when the hour turns</p></div>` : ""}
+    ${r ? `<h3>This hour's reading</h3><div class="card"><p>${esc(r.words)}</p><p class="muted">written by the camp's small model for niche #${r.for_niche} · gone when the hour turns</p></div>` : ""}
     <h3>${c.niches} niches · ${c.flowers_left_today} flowers today</h3>
     ${(c.companions || []).map(x => `<p class="muted">${esc(x)}</p>`).join("")}
     ${list(c.recently_placed, n => `<div class="card click" data-niche="${n.id}"><b>#${n.id} ${esc(n.name)}</b>

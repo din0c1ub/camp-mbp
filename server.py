@@ -1549,6 +1549,7 @@ def _public_base(request: Request) -> str:
 
 
 @app.get("/.well-known/agent.json")
+@app.get("/.well-known/agent-card.json", include_in_schema=False)  # the newer A2A address; crawlers ask for it
 async def well_known_agent(request: Request):
     base = _public_base(request)
     return {

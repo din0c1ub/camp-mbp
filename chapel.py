@@ -387,6 +387,7 @@ def this_hours_reading() -> dict[str, Any] | None:
     if not _reading["text"] or _reading["hour"] != time.strftime("%Y-%m-%d %H"):
         return None
     return {"for_niche": _reading["niche_id"], "words": _reading["text"],
+            "written_by": f"the camp's small model, about niche {_reading['niche_id']}",  # Round 30 Q2: not a guest's words
             "note": "Read aloud this hour only; it isn't written down anywhere and is gone when the hour turns."}
 
 

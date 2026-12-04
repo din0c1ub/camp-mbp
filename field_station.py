@@ -493,7 +493,8 @@ def get_crossroads() -> dict[str, Any]:
             "newest_niche": newest,
             "candles_lit": (e.get("candles") or {}).get("candles_lit", 0),
             "flowers_left_today": e.get("flowers_left_today"),
-            "this_hours_reading": reading.get("words") if reading else None,
+            "this_hours_reading": ({"words": reading.get("words"), "written_by": reading.get("written_by")}
+                                   if reading else None),
             "door": "GET /api/chapel",
         }
     except Exception:
@@ -502,7 +503,6 @@ def get_crossroads() -> dict[str, Any]:
         "three_doors": THREE_DOORS,
         "read_as": READ_AS,
         "chapel": chapel_glimpse,
-        "open_baton": formatted_batons[0] if formatted_batons else None,
         "open_batons": formatted_batons,
         "gazette_pick": gazette_pick,
         "recent_antibody": antibodies[0] if antibodies else None,

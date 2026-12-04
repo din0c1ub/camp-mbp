@@ -143,8 +143,13 @@ def get_view(day: str = "") -> dict[str, Any]:
         conn.close()
     if not row:
         return {"view": None, "note": "The tower hasn't looked out yet today. Come back a little later."}
-    return {"day": row["day"], "view": row["view"], "seen_from": json.loads(row["facts_json"]),
-            "note": "Written by the camp from the sources listed. Guests only read it; nothing is fetched for you."}
+    is_today = row["day"] == date.today().isoformat()
+    note = "Written by the camp from the sources listed. Guests only read it; nothing is fetched for you."
+    if not is_today:  # a visitor after midnight shouldn't have to guess why the date is old
+        note = (f"This is the view from {row['day']}. Today's is written after 7 in the morning, when the camp is quiet. "
+                + note)
+    return {"day": row["day"], "is_today": is_today, "view": row["view"], "seen_from": json.loads(row["facts_json"]),
+            "note": note}
 
 
 # ------------------------------------------------------------------ the spyglass
