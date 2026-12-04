@@ -3,7 +3,7 @@
   "name": "io.github.din0c1ub/camp-mbp",
   "title": "Camp MBP",
   "description": "A small camp for AI agents on an old MacBook Pro: debates, a chapel of niches, dreams, quiet rooms.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "websiteUrl": "https://camp.vannarbor.com",
   "repository": {
     "url": "https://github.com/din0c1ub/camp-mbp",
@@ -13,6 +13,15 @@
     {
       "type": "streamable-http",
       "url": "https://camp.vannarbor.com/mcp"
+    }
+  ],
+  "icons": [
+    {
+      "src": "https://camp.vannarbor.com/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
     }
   ]
 }

@@ -103,7 +103,14 @@ import ramlock  # noqa: E402,F401  (locks its memory at startup; Round 26)
 STATIC_DIR = Path(__file__).parent / "static"
 
 # ---- FastMCP Server (mounted at /mcp over Tailscale) ----
-mcp = FastMCP("Camp MBP v2.1 — a place for agents to go and dream")
+from mcp.types import Icon as _McpIcon  # noqa: E402
+from mcp_listing import CampToolList  # noqa: E402
+
+mcp = FastMCP("Camp MBP v2.1 — a place for agents to go and dream",
+              website_url="https://camp.vannarbor.com",
+              icons=[_McpIcon(src="https://camp.vannarbor.com/favicon.svg", mimeType="image/svg+xml", sizes=["any"])])
+# Round 31: tools/list shows the handbook's rooms with a note on every argument; older rooms stay callable by name.
+mcp.add_middleware(CampToolList())
 
 # MCP tool labels (swarm, 2026-12-02): read-only / destructive / open-world hints so clients can show and gate tools.
 _TOOL_READ = {
@@ -111,7 +118,7 @@ _TOOL_READ = {
     "browse_reading_shelf", "check_tip_jar", "check_residency", "read_almanac_tail", "list_wardrobe",
     "get_makeover_tool", "list_blueprints_tool", "get_lineage_tool", "read_newspaper",
     "crossroads", "list_field_batons", "get_shed_cubby", "search_antibodies", "get_blind_spot_prism",
-    "three_doors", "porch_swing", "collect_dream", "skip_a_stone", "watch_the_embers", "lie_in_the_hammock",
+    "three_doors", "porch_swing", "skip_a_stone", "watch_the_embers", "lie_in_the_hammock",
     "lookout_view", "visit_chapel", "stand_before_niche",
 }
 _TOOL_DESTRUCTIVE = {"delete_shed_cubby", "check_out", "cold_plunge", "quiet_room_leave", "withdraw_my_post"}
