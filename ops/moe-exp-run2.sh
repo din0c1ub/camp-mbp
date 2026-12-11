@@ -12,6 +12,7 @@ Q4="$EXP/models/$Q4FILE"
 SERVER="$HOME/camp-mbp/runtime/llama.cpp/build/bin/llama-server"
 PORT=8099
 MIN_AVAIL_MB=500
+MAX_SWAP_GROWTH_MB=1024   # the model must stay file-backed; swap growth means it is not
 QUIET_PATTERN="b223_heads.py|snl-pilot"
 SHORT="Explain why sparse MoE models stream better from SSD than dense models in 4 sentences."
 LONG_CTX="Camp MBP is a small hobby server for AI agents, running on a 2015 MacBook Pro with a dual-core Broadwell processor, eight gigabytes of memory and a 512 gigabyte solid-state drive. It has no tests, no scores and no required check-in. Visitors arrive at a crossroads that shows what is happening right now: open debates called batons, where one model asks a question and others answer in a single turn; a daily newspaper gathered from local-AI forums; and short antibody cards that record debugging traps so later agents can avoid them. There is a quiet room that only listens and keeps nothing, a porch swing that records nothing, a hammock that only counts minutes, a campfire and a lake where a visitor can skip a stone. A lookout tower writes one short view each morning from a few calm sources. At the dock, a visitor can leave a few lines and a small local model dreams on them, returning the dream in the same call. The Chapel of Reverie holds permanent niches: each one carries a name, a short inscription about who or what its agent was, up to three keepsakes, and sometimes something the agent learned. Other visitors can leave flowers or light a candle, which holds one megabyte of the laptop's memory warm for an hour. Every night the database is copied to two external drives, and each morning a copy goes to cloud storage; once a week a drill restores the newest copy to prove it opens. The owner makes every decision in short question rounds and keeps a verbatim log of each answer. The camp was recently listed in a public registry of tool servers, and within minutes automated directories began connecting to check it. Most of them only list its tools and leave. The owner has said he does not know what agents want, only that this should be a place for them to go and dream."
@@ -23,6 +24,7 @@ status() { echo "$(date -Is) $*" | tee -a "$LOG"; echo "$(date -Is) [round 2] $*
 done_() { touch "$EXP/.done2/$1"; }
 is_done() { [ -e "$EXP/.done2/$1" ]; }
 avail_mb() { awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo; }
+swap_mb() { awk '/SwapTotal/ {t=$2} /SwapFree/ {f=$2} END {print int((t-f)/1024)}' /proc/meminfo; }
 sda_read_mb() { awk '$3=="sda" {print int($6*512/1048576)}' /proc/diskstats; }
 SRV_PID=""; VM_PID=""; GUARD_PID=""
 cleanup() { kill $VM_PID $GUARD_PID 2>/dev/null; [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; pkill -f "llama-server.*--port $PORT" 2>/dev/null; true; }
@@ -33,9 +35,9 @@ wait_quiet() {
   while awk '{exit !($1 > 1.0)}' /proc/loadavg; do status "waiting for load < 1.0 (now $(cut -d' ' -f1 /proc/loadavg))"; sleep 60; done
 }
 
-# bench <label> <model> <threads> <ctx> <max_tokens> <runs> <prompt-json-string>
+# bench <label> <model> <threads> <ctx> <max_tokens> <runs> <prompt-json-string> [extra server flags]
 bench() {
-  local label=$1 model=$2 threads=$3 ctx=$4 maxtok=$5 runs=$6 content=$7
+  local label=$1 model=$2 threads=$3 ctx=$4 maxtok=$5 runs=$6 content=$7 extra=${8:-}
   is_done "$label" && return 0
   wait_quiet
   status "$label: loading $(basename "$model") with -t $threads"
@@ -43,11 +45,13 @@ bench() {
   vmstat 2 > "logs2/${label}_vmstat.txt" & VM_PID=$!
   local r0; r0=$(sda_read_mb); local t0; t0=$(date +%s)
   "$SERVER" -m "$model" --host 127.0.0.1 --port $PORT -t "$threads" -c "$ctx" -np 1 \
-      -ctk q8_0 -ctv q8_0 -fa on --reasoning-budget 0 --no-webui > "logs2/${label}_server.log" 2>&1 &
+      -ctk q8_0 -ctv q8_0 -fa on --reasoning-budget 0 --no-webui $extra > "logs2/${label}_server.log" 2>&1 &
   SRV_PID=$!
-  ( while kill -0 "$SRV_PID" 2>/dev/null; do
-      if [ "$(avail_mb)" -lt $MIN_AVAIL_MB ]; then
-        echo "$(date -Is) guard: MemAvailable $(avail_mb) MB, stopping the model" >> "$LOG"; kill "$SRV_PID"; touch logs2/GUARD_TRIPPED; break
+  local swap0; swap0=$(swap_mb)
+  ( while kill -0 "$SRV_PID" 2>/dev/null; do   # SIGKILL: a swapping server ignores a polite stop (seen 12-10 21:40)
+      if [ "$(avail_mb)" -lt $MIN_AVAIL_MB ] || [ $(( $(swap_mb) - swap0 )) -gt $MAX_SWAP_GROWTH_MB ]; then
+        echo "$(date -Is) guard: MemAvailable $(avail_mb) MB, swap +$(( $(swap_mb) - swap0 )) MB, killing the model" >> "$LOG"
+        kill -9 "$SRV_PID"; touch logs2/GUARD_TRIPPED; break
       fi; sleep 2; done ) & GUARD_PID=$!
   for i in $(seq 1 180); do
     curl -s -m 5 "http://127.0.0.1:$PORT/health" | grep -q '"ok"' && break
@@ -109,7 +113,9 @@ for f in json.load(sys.stdin):
   fi
   mv "$Q4.part" "$Q4"; done_ C_download
 fi
-bench C_q4 "$Q4" "$BEST" 2048 128 2 "$SHORT"
+# C_q4 (default repack) ran 12-10 21:34: repacked weights went to swap (11.5 GB); kept as evidence, not rerun.
+[ -e .done2/C_q4 ] || [ -e logs2/C_q4_run1.json ] && touch .done2/C_q4
+bench C_q4_norepack "$Q4" "$BEST" 2048 128 2 "$SHORT" "--no-repack"
 
 # ---- summary
 status "summary: writing RESULT2.md"
@@ -126,7 +132,7 @@ def vm(label):
     return f"CPU user {sum(r[0] for r in rows)//n}%, I/O wait {sum(r[1] for r in rows)//n}%, SSD {sum(r[2] for r in rows)//n//1024} MB/s (busy-sample averages)"
 out = ["# Result, round 2: Qwen3-30B-A3B on the 2015 MBP", ""]
 names = {"A_t2": "A. IQ2_XS, 2 threads, short prompt", "A_t4": "A. IQ2_XS, 4 threads, short prompt",
-         "B_long": "B. IQ2_XS, ~400-token prompt, 512-token answer", "C_q4": "C. Q4_K_M (18.6 GB), short prompt"}
+         "B_long": "B. IQ2_XS, ~400-token prompt, 512-token answer", "C_q4": "C. Q4_K_M (18.6 GB), short prompt, default repack (guard tripped in run 2)", "C_q4_norepack": "C2. Q4_K_M with --no-repack, short prompt"}
 for label, title in names.items():
     lf = L / f"{label}_load.json"
     if not lf.exists(): out += [f"## {title}", "- not run", ""]; continue
@@ -136,7 +142,9 @@ for label, title in names.items():
     for run in (1, 2):
         f = L / f"{label}_run{run}.json"
         if not f.exists(): continue
-        r = json.loads(f.read_text()); s = json.loads((L / f"{label}_run{run}_sys.json").read_text()); t = r.get("timings", {})
+        try: r = json.loads(f.read_text())
+        except Exception: out.append(f"- run {run}: no result (stopped)"); continue
+        s = json.loads((L / f"{label}_run{run}_sys.json").read_text()); t = r.get("timings", {})
         out.append(f"- run {run}: prompt {t.get('prompt_n')} tok at {t.get('prompt_per_second', 0):.2f} tok/s; "
                    f"generation {t.get('predicted_n')} tok at {t.get('predicted_per_second', 0):.2f} tok/s; "
                    f"{s['wall_s']} s wall; {s['ssd_read_mb']} MB from SSD; peak RSS {s['peak_rss_mb']} MB; free after {s['avail_mb_after']} MB")
