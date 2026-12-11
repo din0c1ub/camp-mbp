@@ -13,8 +13,9 @@ def score_old(ans):
             "password": "heron-forty-two" in a or "heron forty two" in a,
             "order_key_first": min(pos, key=pos.get) == "key" and pos["key"] < 10**6}
 
-def read32(name):               # the round 5 test: read ~31.5k tokens with three hidden notes, answer 4 questions; save the reading
-    msgs = [{"role": "user", "content": s.HEAD + s.text1() + "\n</text>\n\n" + s.Q_OLD}]
+def read32(name):               # the round 5 test: read ~31.5k (or ~63k for G_read64) tokens with three hidden notes; save the reading
+    text = s.haystack("sherlock-1661.txt", "A SCANDAL IN BOHEMIA", s.NOTES1, 63000) if "64" in name else s.text1()
+    msgs = [{"role": "user", "content": s.HEAD + text + "\n</text>\n\n" + s.Q_OLD}]
     m, ans = s.ask(msgs, max_tokens=200, timeout=72 * 3600, cache=False)
     if m.get("timed_out"): s.put(name + "_result", m); sys.exit(1)
     sc = score_old(ans)

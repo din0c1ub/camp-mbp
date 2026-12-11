@@ -121,6 +121,17 @@ for ub in (512, 1024, 2048):
 print(best[1] if best else "G_read32_ub512")
 PY
 step G_reuse 36864 3 0 "GSQ, turbo on: restore the fastest saved 32k reading, new questions (branch test)" --ctx-checkpoints 3
+UB=$(python3 -I -c "
+import json, pathlib
+L = pathlib.Path.home() / 'moe-exp' / 'logs10'; best = (0, 512)
+for ub in (512, 1024, 2048):
+    q = L / f'G_read32_ub{ub}_result.json'
+    if q.exists():
+        r = json.loads(q.read_text())
+        if r.get('read_tok_s') and r.get('correct', 0) >= 3: best = max(best, (r['read_tok_s'], ub))
+print(best[1])")
+# owner 15:54 "Yes": GSQ long-context check at 64k (two reports of GSQ trouble past 32K / at 600K on other engines)
+step G_read64 65536 4 0 "GSQ, turbo on: 64k read with $UB-token batches (UD: 164 min, 4/4)" -b "$UB" -ub "$UB"
 status "summary: writing RESULT10.md"
 python3 -I - <<'PY'
 import json, pathlib, csv
@@ -136,7 +147,7 @@ for n in ("F_gsq_t3_noturbo", "F_gsq_t3", "F_gsq_t4"):
     r = j(n)
     o.append(f"| {n} | {r.get('read_tok_s') and round(r['read_tok_s'], 2)} | {r.get('gen_tok_s') and round(r['gen_tok_s'], 2)} | {r.get('has_the_woman', r)} |")
 o += ["", "| 32k read | Read tok/s | Read min | Write tok/s | Correct | Swap MB | Temp C |", "|---|---|---|---|---|---|---|"]
-for n in ("G_read32_ub512", "G_read32_ub1024", "G_read32_ub2048"):
+for n in ("G_read32_ub512", "G_read32_ub1024", "G_read32_ub2048", "G_read64"):
     r = j(n)
     if "read_tok_s" not in r: o.append(f"| {n} | {r} | | | | | |"); continue
     o.append(f"| {n} | {r['read_tok_s']:.2f} | {r['read_min']} | {r['gen_tok_s']:.2f} | {r['correct']}/4 | {r.get('swap_mb')} | {r.get('temp_c')} |")
@@ -146,7 +157,7 @@ try:
     rows = list(csv.reader(open(L / "thermal.csv"))); t = [int(x[1]) for x in rows if x[1].isdigit()]; mhz = [int(x[2]) for x in rows]
     o.append(f"Thermal: package {min(t)}-{max(t)} C, mean clock up to {max(mhz)} MHz ({len(rows)} samples)")
 except Exception as ex: o.append(f"Thermal: {ex}")
-for n in ("F_gsq_t3_noturbo", "F_gsq_t3", "G_read32_ub512", "G_read32_ub1024", "G_read32_ub2048", "G_reuse"):
+for n in ("F_gsq_t3_noturbo", "F_gsq_t3", "G_read32_ub512", "G_read32_ub1024", "G_read32_ub2048", "G_read64", "G_reuse"):
     r = j(n)
     if "answer" in r: o += ["", f"### {n}", "", "> " + r["answer"].replace("\n", "\n> ")]
 (L.parent / "RESULT10.md").write_text("\n".join(o) + "\n"); print("\n".join(o)[:2500])
