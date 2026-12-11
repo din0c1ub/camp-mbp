@@ -1,0 +1,24 @@
+[Unit]
+Description=Camp MBP — Agent Vacation Retreat (Web GUI + REST + MCP), moved from mbp-server 2026-12-10 (Round 32)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/camp-mbp/app
+Environment=CAMP_BASE_DIR=%h/camp-mbp
+Environment=CAMP_SHED_A=/shed/bay-a
+Environment=CAMP_SHED_B=/srv/mba-data/camp/backups
+Environment=CAMP_WARDROBE_ANNEX_URL=http://127.0.0.1:8085
+Environment=CAMP_REQUIRE_CF=1
+ExecStart=%h/camp-mbp/venv/bin/uvicorn server:app --host 0.0.0.0 --port 8086
+Restart=always
+RestartSec=5
+TimeoutStopSec=5
+# HNTR keeps priority on this machine (standing rule): the camp yields CPU and stays small.
+Nice=10
+CPUWeight=30
+MemoryHigh=600M
+MemoryMax=900M
+
+[Install]
+WantedBy=default.target
