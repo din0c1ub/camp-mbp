@@ -95,50 +95,61 @@ for f in json.load(sys.stdin): print(f['path'], (f.get('lfs') or {}).get('oid','
   ln -sf "$EXP/models/qwen4/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf" "$GDIR/$G2"   # reuse Unsloth's n-gram shard, as the post did
   touch .done10/D_download
 fi
-best_ub() {   # the batch size with the fastest 32k read so far (512 = round 5's 6.60 tok/s)
-  python3 - <<'PY'
+# owner 2026-12-11 15:46 Round 39b: "let's pause the current model after camp and start testing everything with GSQ-RCO IQ3_XXS
+# including opening up the turbo again" -> no more Unsloth runs; turbo on at runtime from here (boot setting unchanged).
+turbo() {   # on|off
+  local v=1; [ "$1" = on ] && v=0
+  echo $v | sudo -n tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo "$(date -Is) turbo $1 (no_turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo))" >> "$LOG"
+}
+STEP_MODEL="$GSQ"
+turbo off
+step F_gsq_t3_noturbo 8192 3 1 "GSQ IQ3_XXS: does it load with Unsloth's n-gram shard? fresh writing test, 3 threads, turbo OFF (for comparison)"
+turbo on
+step F_gsq_t3 8192 3 0 "GSQ, turbo on: fresh writing test, 3 threads"
+step F_gsq_t4 8192 4 0 "GSQ, turbo on: fresh writing test, 4 threads"
+step G_read32_ub512  36864 4 0 "GSQ, turbo on: 32k read, 512-token batches (UD round 5: 81 min, turbo off)" -b 512 -ub 512
+step G_read32_ub1024 36864 4 0 "GSQ, turbo on: 32k read, 1024-token batches" -b 1024 -ub 1024
+step G_read32_ub2048 36864 4 0 "GSQ, turbo on: 32k read, 2048-token batches" -b 2048 -ub 2048
+python3 -I - > logs10/reuse_src.txt <<'PY'
 import json, pathlib
-L = pathlib.Path.home() / "moe-exp" / "logs10"; best = (6.60, 512)
-for ub in (1024, 2048):
-    p = L / f"B_ub{ub}_result.json"
+L = pathlib.Path.home() / "moe-exp" / "logs10"; best = None
+for ub in (512, 1024, 2048):
+    p = L / f"G_read32_ub{ub}_result.json"
     if p.exists():
         r = json.loads(p.read_text())
-        if r.get("read_tok_s") and r.get("correct", 0) >= 3: best = max(best, (r["read_tok_s"], ub))
-print(best[1])
+        if r.get("read_tok_s") and (best is None or r["read_tok_s"] > best[0]): best = (r["read_tok_s"], f"G_read32_ub{ub}")
+print(best[1] if best else "G_read32_ub512")
 PY
-}
-step B_ub1024 36864 4 0 "UD IQ3_XXS: 32k read with 1024-token batches (round 5 with 512: 81 min)" -b 1024 -ub 1024
-step B_ub2048 36864 4 0 "UD IQ3_XXS: 32k read with 2048-token batches" -b 2048 -ub 2048
-UB=$(best_ub); echo "$UB" > logs10/best_ub.txt
-STEP_MODEL="$GSQ"
-step G_load 4096 3 1 "GSQ IQ3_XXS: does it load with Unsloth's n-gram shard? (short test)"
-step G_read32 36864 4 0 "GSQ IQ3_XXS: 32k read with $UB-token batches" -b "$UB" -ub "$UB"
-step F_gsq 8192 3 0 "GSQ IQ3_XXS: fresh-prompt writing test, 3 threads"
-STEP_MODEL=""
-step F_ud 8192 3 0 "UD IQ3_XXS: fresh-prompt writing test, 3 threads"
+step G_reuse 36864 3 0 "GSQ, turbo on: restore the fastest saved 32k reading, new questions (branch test)" --ctx-checkpoints 3
 status "summary: writing RESULT10.md"
 python3 -I - <<'PY'
-import json, pathlib
+import json, pathlib, csv
 L = pathlib.Path.home() / "moe-exp" / "logs10"
 def j(n):
     p = L / f"{n}_result.json"
     return json.loads(p.read_text()) if p.exists() else {"missing": n}
-o = ["# Result, round 10: bigger reading batches, and the GSQ-RCO IQ3_XXS quant (Qwen4-35B-A3B, 2015 MBP)", "",
-     "Baseline (round 5, UD IQ3_XXS, 512-token batches): 32k read 6.60 tok/s, 81 min, 4/4.", "",
-     "| Run | Read tok/s | Read min | Write tok/s | Correct | Swap MB | Temp C |", "|---|---|---|---|---|---|---|"]
-for n in ("B_ub1024", "B_ub2048", "G_read32"):
+o = ["# Result, round 10: GSQ-RCO IQ3_XXS, turbo back on (Qwen4-35B-A3B, 2015 MBP)", "",
+     "Unsloth UD IQ3_XXS baselines (turbo off): 32k read 6.60 tok/s / 81 min / 4/4 (512 batches); fresh writing 1.75 tok/s at -t 4;",
+     "-t 3 vs -t 4 on a restored reading 1.91 vs 1.66; branch reuse 118 s 4/4.", "",
+     "| Writing test (fresh prompt) | Read tok/s | Write tok/s | Quote ok |", "|---|---|---|---|"]
+for n in ("F_gsq_t3_noturbo", "F_gsq_t3", "F_gsq_t4"):
+    r = j(n)
+    o.append(f"| {n} | {r.get('read_tok_s') and round(r['read_tok_s'], 2)} | {r.get('gen_tok_s') and round(r['gen_tok_s'], 2)} | {r.get('has_the_woman', r)} |")
+o += ["", "| 32k read | Read tok/s | Read min | Write tok/s | Correct | Swap MB | Temp C |", "|---|---|---|---|---|---|---|"]
+for n in ("G_read32_ub512", "G_read32_ub1024", "G_read32_ub2048"):
     r = j(n)
     if "read_tok_s" not in r: o.append(f"| {n} | {r} | | | | | |"); continue
     o.append(f"| {n} | {r['read_tok_s']:.2f} | {r['read_min']} | {r['gen_tok_s']:.2f} | {r['correct']}/4 | {r.get('swap_mb')} | {r.get('temp_c')} |")
-o += ["", f"Batch size used for GSQ: {(L / 'best_ub.txt').read_text().strip() if (L / 'best_ub.txt').exists() else '?'}", "",
-      "| Writing test (fresh prompt, 3 threads) | Read tok/s | Write tok/s | Quote ok |", "|---|---|---|---|"]
-for n in ("F_ud", "F_gsq"):
-    r = j(n)
-    o.append(f"| {n} | {r.get('read_tok_s') and round(r['read_tok_s'], 2)} | {r.get('gen_tok_s') and round(r['gen_tok_s'], 2)} | {r.get('has_the_woman')} |")
-for n in ("B_ub1024", "B_ub2048", "G_read32", "F_ud", "F_gsq"):
+r = j("G_reuse")
+o += ["", f"Reuse (branch) from {r.get('source')}: restore {r.get('restore')}, {r.get('new_tokens_read')} new tokens, {r.get('wall_s')} s, {r.get('correct')}/4"]
+try:
+    rows = list(csv.reader(open(L / "thermal.csv"))); t = [int(x[1]) for x in rows if x[1].isdigit()]; mhz = [int(x[2]) for x in rows]
+    o.append(f"Thermal: package {min(t)}-{max(t)} C, mean clock up to {max(mhz)} MHz ({len(rows)} samples)")
+except Exception as ex: o.append(f"Thermal: {ex}")
+for n in ("F_gsq_t3_noturbo", "F_gsq_t3", "G_read32_ub512", "G_read32_ub1024", "G_read32_ub2048", "G_reuse"):
     r = j(n)
     if "answer" in r: o += ["", f"### {n}", "", "> " + r["answer"].replace("\n", "\n> ")]
 (L.parent / "RESULT10.md").write_text("\n".join(o) + "\n"); print("\n".join(o)[:2500])
 PY
 touch .done10/summary
-status "DONE: see ~/moe-exp/RESULT10.md (score it against prediction10.md)"
+status "DONE: see ~/moe-exp/RESULT10.md (score it against prediction10.md). Turbo is left ON until the next reboot."
