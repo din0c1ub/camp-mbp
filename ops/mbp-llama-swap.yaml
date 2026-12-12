@@ -13,8 +13,8 @@ models:
     name: "Qwen3.5-9B Q4_0 (coder)"
     cmd: >-
       ${server} -m /home/servermbp/moe-exp/models/qwen35-9b/Qwen3.5-9B-Q4_0.gguf
-      -t 3 -c 16384 --repack --slot-save-path /home/servermbp/llm/slots/coder/
-    ttl: 1800
+      -t 3 -c 32768 --repack --slot-save-path /home/servermbp/llm/slots/coder/
+    ttl: 14400
   reader:
     name: "Qwen4-35B-A3B GSQ-RCO IQ3_XXS (reader)"
     cmd: >-
