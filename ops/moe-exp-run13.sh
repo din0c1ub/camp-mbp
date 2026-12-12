@@ -73,7 +73,7 @@ step() {
 dl() {   # repo  path-in-repo  dest
   local repo=$1 path=$2 dest=$3 f; f=$(basename "$path")
   [ -s "$dest/$f" ] && return 0; mkdir -p "$dest"
-  read -r SHA SIZE < <(curl -s -m 60 "https://huggingface.co/api/models/$repo/tree/main/$(dirname "$path" | sed 's#^\.$##')" | python3 -c "
+  read -r SHA SIZE < <(curl -sL -m 60 "https://huggingface.co/api/models/$repo/tree/main/$(dirname "$path" | sed 's#^\.$##')" | python3 -c "
 import json,sys
 for x in json.load(sys.stdin):
     if x['path'].endswith('$f'): print((x.get('lfs') or {}).get('oid',''), x.get('size',0))")
