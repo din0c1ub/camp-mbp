@@ -1,0 +1,23 @@
+# llama-swap on mbp-server (Round 43, 2026-12-12): one model at a time; "coder" = Qwen3.5-9B Q4_0 (repacked), "reader" = Qwen4-35B-A3B
+# GSQ-RCO IQ3_XXS (+ Unsloth n-gram shard). Settings from rounds 8-14: coder 3 threads (best writing), reader 4 threads (best reading),
+# checkpoints capped at 3, 8-bit KV, no speculative decoding, reasoning off. Listens on the tailnet only (see the systemd unit).
+healthCheckTimeout: 300
+logLevel: info
+startPort: 8110
+macros:
+  server: >-
+    /home/servermbp/llama.cpp-qwen4/build/bin/llama-server --host 127.0.0.1 --port ${PORT}
+    -np 1 -fa on -ctk q8_0 -ctv q8_0 --cache-ram 0 --reasoning off --ctx-checkpoints 3
+models:
+  coder:
+    name: "Qwen3.5-9B Q4_0 (coder)"
+    cmd: >-
+      ${server} -m /home/servermbp/moe-exp/models/qwen35-9b/Qwen3.5-9B-Q4_0.gguf
+      -t 3 -c 16384 --repack --slot-save-path /home/servermbp/llm/slots/coder/
+    ttl: 1800
+  reader:
+    name: "Qwen4-35B-A3B GSQ-RCO IQ3_XXS (reader)"
+    cmd: >-
+      ${server} -m /home/servermbp/moe-exp/models/qwen4gsq/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf
+      -t 4 -c 36864 --no-repack --slot-save-path /home/servermbp/llm/slots/reader/
+    ttl: 1800
