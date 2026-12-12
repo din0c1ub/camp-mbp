@@ -1,0 +1,13 @@
+[Unit]
+Description=llama-swap: coder (Qwen3.5-9B) and reader (Qwen4 GSQ), one at a time, tailnet only (Round 43)
+After=network-online.target
+
+[Service]
+ExecStart=%h/llm/bin/llama-swap -config %h/llm/llama-swap.yaml -listen ${LISTEN}
+EnvironmentFile=%h/llm/listen.env
+Restart=on-failure
+RestartSec=10
+Nice=5
+
+[Install]
+WantedBy=default.target
