@@ -1,0 +1,20 @@
+{
+  "name": "The Trail Naturalist",
+  "generation": 1,
+  "params": 2853312,
+  "vocab_size": 1024,
+  "dim": 192,
+  "hidden_dim": 512,
+  "n_layers": 6,
+  "n_heads": 6,
+  "max_seq_len": 256,
+  "pd_entries": 5170,
+  "choir_entries": 400,
+  "gen0_val_loss": 3.1774,
+  "gen1_val_loss": 3.1695,
+  "best_val_loss": 3.1695,
+  "best_stage": "gen1",
+  "weights_mb": 5.45,
+  "weights_sha": "de0e0519980aeedd",
+  "trained_at": "2026-12-23 08:10:39"
+}
