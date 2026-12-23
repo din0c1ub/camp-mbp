@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import time
 from pathlib import Path
 from typing import Any
@@ -192,7 +193,8 @@ async def naturalist_observe(cue: str = "", temp: float = 0.68) -> dict[str, Any
         # About 1 run in 10 at the spirals is all slashes and no words, so look again before answering.
         import poet
         for _ in range(OBSERVE_TRIES):
-            rc, stdout, stderr = await poet.run_micro(cmd)
+            rng = str(secrets.randbits(63) or 1)
+            rc, stdout, stderr = await poet.run_micro(cmd + ["--rng", rng])
             woodcut, field_note = _parse_observation(stdout, clean_cue)
             if rc != 0 or len(_WORD_RE.findall(field_note)) >= MIN_NOTE_WORDS:
                 break

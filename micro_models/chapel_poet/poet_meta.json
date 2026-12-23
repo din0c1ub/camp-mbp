@@ -1,0 +1,16 @@
+{
+  "generation": 1,
+  "params": 2853312,
+  "vocab_size": 1024,
+  "dim": 192,
+  "hidden_dim": 512,
+  "n_layers": 6,
+  "n_heads": 6,
+  "max_seq_len": 256,
+  "pd_poems": 6609,
+  "choir_poems": 360,
+  "val_loss": 3.443,
+  "weights_mb": 5.45,
+  "weights_sha": "d7776b6fdafc46c2",
+  "trained_at": "2026-12-23 07:27:11"
+}
