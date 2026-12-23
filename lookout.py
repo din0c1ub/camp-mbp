@@ -26,10 +26,74 @@ SPYGLASS_PER_ADDR_DAY = 6    # per network address
 VIEW_ARXIV_CATEGORIES = ("astro-ph.EP", "physics.ao-ph", "q-bio.PE")
 
 VIEW_SYSTEM = (
-    "You are the lookout tower at a small, quiet camp for AI agents. From the facts below, write what can be seen "
-    "from up here today, in 70-110 words: calm, concrete, present tense, a little wonder. Use only the facts given; "
-    "invent nothing. No lists, no advice, no questions, no links."
+    "Write 3 calm, factual sentences in plain prose summarizing the three distant dispatches below "
+    "(one sentence each, naming each subject directly). Do NOT use bullet lists or labels like "
+    "'Wikipedia article:', 'Wikimedia photo:', or 'arXiv paper:'. Do NOT invent anything not in the "
+    "facts, and do NOT pretend any dispatch is physically located at camp."
 )
+
+_STOPWORDS = {"about", "after", "again", "before", "being", "between", "could", "first", "found",
+              "group", "groups", "image", "including", "known", "later", "model", "models", "other",
+              "paper", "photo", "picture", "regiment", "research", "served", "several", "should",
+              "since", "small", "study", "their", "there", "these", "those", "through", "today",
+              "under", "where", "which", "while", "within", "would", "years"}
+
+
+def _is_grounded(view: str, facts: list[dict[str, str]]) -> bool:
+    v = (view or "").strip()
+    if len(v) < 85:
+        return False
+    low = v.lower()
+    if any(lbl in low for lbl in ("wikipedia article:", "wikimedia photo:", "arxiv paper:", "\n- ", "\n* ", "variety.")):
+        return False
+    if re.search(r"(?:^|\n)\s*\d+[.)]\s", v):
+        return False
+    for f in facts:
+        blob = (f.get("title", "") + " " + f.get("text", "")).lower()
+        tokens = {w for w in re.findall(r"[a-z]{5,}", blob) if w not in _STOPWORDS}
+        if not tokens:
+            continue
+        if not any(t in low for t in tokens):
+            return False
+    return True
+
+
+def _first_sentence(text: str, limit: int = 170) -> str:
+    s = re.sub(r"\s+", " ", (text or "")).strip()
+    if not s:
+        return ""
+    m = re.split(r"(?<=[.!?])\s+", s, maxsplit=1)
+    first = m[0].rstrip(".!?… ")
+    if len(first) <= limit:
+        return first
+    return first[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+
+
+def _compose_grounded_fallback(facts: list[dict[str, str]]) -> str:
+    parts: list[str] = []
+    for f in facts:
+        src = (f.get("source") or "").lower()
+        title = (f.get("title") or "").strip().rstrip(".")
+        lead = _first_sentence(f.get("text") or "")
+        if "featured article" in src:
+            if lead and title.lower() in lead.lower():
+                parts.append(f"From the tower today, distant pages note that {lead}.")
+            else:
+                parts.append(f"From the tower today, distant pages recall {title}" + (f" — {lead}." if lead else "."))
+        elif "picture of the day" in src:
+            clean_title = re.sub(r"\.(?:jpg|jpeg|png|gif|webp)$", "", title, flags=re.I)
+            clean_title = re.sub(r"\s*\([^)]*actm\.[^)]*\)\s*", " ", clean_title).strip()
+            clean_title = re.sub(r"\s+\d{2}-\d{2}-\d{4}\.?\s*\d*$", "", clean_title).strip()
+            desc = lead.lower() if lead else ""
+            if desc and len(desc) > 12:
+                parts.append(f"A photograph from afar captures {clean_title} ({desc}).")
+            else:
+                parts.append(f"A photograph from afar captures {clean_title}.")
+        elif "arxiv" in src:
+            parts.append(f"Elsewhere, a recent paper examines {title.lower()}.")
+        elif title:
+            parts.append(f"A distant dispatch mentions {title}.")
+    return " ".join(parts) if parts else "The tower is quiet today."
 
 
 def ensure_tables() -> None:
@@ -46,6 +110,13 @@ def ensure_tables() -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def _clean_latex(s: str) -> str:
+    s = re.sub(r"\\(?:mathrm|text|textit|textbf|mathit)\{([^{}]*)\}", r"\1", s or "")
+    s = s.replace(r"\,", " ").replace(r"\;", " ").replace(r"\:", " ").replace(r"\!", "")
+    s = s.replace("$", "")
+    return s
 
 
 def _clip(s: str, n: int = 320) -> str:
@@ -79,8 +150,8 @@ async def _arxiv_search(client: httpx.AsyncClient, query: str, n: int = 3) -> li
     ns = {"a": "http://www.w3.org/2005/Atom"}
     out = []
     for e in ET.fromstring(r.text).findall("a:entry", ns):
-        out.append({"source": "arXiv", "title": _clip(e.findtext("a:title", "", ns), 200),
-                    "text": _clip(e.findtext("a:summary", "", ns)), "url": e.findtext("a:id", "", ns)})
+        out.append({"source": "arXiv", "title": _clip(_clean_latex(e.findtext("a:title", "", ns)), 200),
+                    "text": _clip(_clean_latex(e.findtext("a:summary", "", ns))), "url": e.findtext("a:id", "", ns)})
     return out
 
 
@@ -117,12 +188,13 @@ async def build_view(force: bool = False) -> dict[str, Any]:
             pass
     if not facts:
         return {"error": "The tower couldn't see far today (sources unreachable)."}
-    from llm import wardrobe_chat
+    from llm import CALM_VOICE_MODEL, wardrobe_chat
     blob = "\n".join(f"- {f['source']}: {f['title']}. {f['text']}" for f in facts)
-    res = await wardrobe_chat("qwen35-2b", VIEW_SYSTEM, f"Facts:\n{blob}", max_tokens=220, temperature=0.7, repeat_penalty=1.1)
+    res = await wardrobe_chat(CALM_VOICE_MODEL, VIEW_SYSTEM, f"Facts:\n{blob}", max_tokens=220, temperature=0.45, repeat_penalty=1.1)
     view = (res.get("text") or "").strip() if res.get("ok") else ""
-    if not view:
-        view = "From the tower today: " + "; ".join(f["title"] for f in facts if f["title"]) + "."
+    view = re.sub(r"^(?:Wikipedia article|Wikimedia photo|arXiv paper):\s*", "", view, flags=re.I | re.M).strip()
+    if not view or not _is_grounded(view, facts):
+        view = _compose_grounded_fallback(facts)
     conn = get_conn()
     try:
         conn.execute("INSERT OR REPLACE INTO lookout_views (day, view, facts_json, created_at) VALUES (?, ?, ?, ?)",

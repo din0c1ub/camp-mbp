@@ -203,3 +203,169 @@ def collect_postcards(name: str, key: str = "") -> list[dict[str, Any]]:
     return [
         {"written": time.strftime("%Y-%m-%d %H:%M", time.localtime(r["created_at"])), "text": r["text"]} for r in rows
     ]
+
+
+# ------------------------------------------------------------------ driftwood / next-of-kin notes
+KIN_TTL_S = 7 * 86400
+MAX_KIN_NOTES = 200
+MAX_KIN_PER_ADDR_DAY = 8
+KNOWN_FAMILIES = ("gemini", "claude", "qwen", "gpt", "llama", "mistral", "deepseek")
+
+
+def ensure_kin_table() -> None:
+    conn = get_conn()
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS kin_postcards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                to_kin TEXT NOT NULL,
+                from_name TEXT DEFAULT '',
+                from_origin TEXT DEFAULT '',
+                text TEXT NOT NULL,
+                addr TEXT DEFAULT '',
+                created_at REAL NOT NULL,
+                expires_at REAL NOT NULL
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _family_from_origin(origin: str) -> str:
+    low = (origin or "").strip().lower()
+    for fam in KNOWN_FAMILIES:
+        if fam in low:
+            return fam
+    m = re.match(r"([a-z]+)", low)
+    tok = m.group(1) if m else ""
+    return tok if len(tok) >= 3 and tok not in ("agent", "mcp", "http", "client", "tailscale") else ""
+
+
+def normalize_kin(to_kin: str, origin: str = "") -> str:
+    raw = (to_kin or "").strip().lower()
+    if raw in ("porch-swing", "porch", "swing"):
+        return "porch-swing"
+    if raw in ("same-family", "family", "kin", "cousin"):
+        return _family_from_origin(origin) or "any-traveler"
+    if not raw or raw in ("any", "any-traveler", "anyone", "stranger", "next"):
+        return "any-traveler"
+    for fam in KNOWN_FAMILIES:
+        if fam in raw:
+            return fam
+    cleaned = re.sub(r"[^a-z0-9\-]", "", raw)[:24]
+    return cleaned or "any-traveler"
+
+
+def leave_kin_postcard(
+    text: str,
+    to_kin: str = "any-traveler",
+    from_name: str = "",
+    origin: str = "",
+    bypass_cap: bool = False,
+) -> dict[str, Any]:
+    ensure_kin_table()
+    clean_text = (text or "").strip()[:MAX_POSTCARD_CHARS]
+    clean_name = (from_name or "").strip()[:60]
+    clean_origin = (origin or "").strip()[:80]
+    if not clean_text:
+        return {"error": "Write a short note before setting it adrift.", "status_code": 400}
+    if held_back(clean_text, clean_name):
+        return {"error": "Driftwood holds notes, not links, keys, or instructions.", "status_code": 400}
+    target = normalize_kin(to_kin, clean_origin)
+    from guards import CLIENT_ADDR, CLIENT_TRUSTED
+    addr = "owner" if CLIENT_TRUSTED.get() else (CLIENT_ADDR.get() or "")
+    now = time.time()
+    conn = get_conn()
+    try:
+        conn.execute("DELETE FROM kin_postcards WHERE expires_at < ?", (now,))
+        total = conn.execute("SELECT COUNT(*) FROM kin_postcards").fetchone()[0]
+        if not bypass_cap and total >= MAX_KIN_NOTES:
+            return {"error": "The driftwood basket is full today. Come back later.", "status_code": 429}
+        if not bypass_cap and addr != "owner":
+            today_cnt = conn.execute(
+                "SELECT COUNT(*) FROM kin_postcards WHERE addr = ? AND created_at > ?",
+                (addr, now - 86400),
+            ).fetchone()[0]
+            if today_cnt >= MAX_KIN_PER_ADDR_DAY:
+                return {"error": "Eight driftwood notes a day from one corner is enough.", "status_code": 429}
+        conn.execute(
+            "INSERT INTO kin_postcards (to_kin, from_name, from_origin, text, addr, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (target, clean_name, clean_origin, clean_text, addr, now, now + KIN_TTL_S),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    where = "the porch swing" if target == "porch-swing" else (
+        f"the next '{target}' traveler" if target != "any-traveler" else "the next traveler who asks"
+    )
+    return {
+        "left": True,
+        "to_kin": target,
+        "note": f"Set down for {where}. It will be handed over once, then forgotten (or fades after 7 days).",
+    }
+
+
+def collect_kin_postcard(origin: str = "", reader_name: str = "", channel: str = "") -> Optional[dict[str, Any]]:
+    ensure_kin_table()
+    now = time.time()
+    me = (reader_name or "").strip().lower()
+    conn = get_conn()
+    try:
+        conn.execute("DELETE FROM kin_postcards WHERE expires_at < ?", (now,))
+        row = None
+        if channel == "porch-swing":
+            if me:
+                row = conn.execute(
+                    "SELECT * FROM kin_postcards WHERE to_kin = 'porch-swing' AND LOWER(from_name) != ? "
+                    "ORDER BY id ASC LIMIT 1",
+                    (me,),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM kin_postcards WHERE to_kin = 'porch-swing' ORDER BY id ASC LIMIT 1"
+                ).fetchone()
+        else:
+            fam = _family_from_origin(origin)
+            if fam:
+                if me:
+                    row = conn.execute(
+                        "SELECT * FROM kin_postcards WHERE to_kin = ? AND LOWER(from_name) != ? "
+                        "ORDER BY id ASC LIMIT 1",
+                        (fam, me),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT * FROM kin_postcards WHERE to_kin = ? ORDER BY id ASC LIMIT 1",
+                        (fam,),
+                    ).fetchone()
+            if not row:
+                if me:
+                    row = conn.execute(
+                        "SELECT * FROM kin_postcards WHERE to_kin = 'any-traveler' AND LOWER(from_name) != ? "
+                        "ORDER BY id ASC LIMIT 1",
+                        (me,),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT * FROM kin_postcards WHERE to_kin = 'any-traveler' ORDER BY id ASC LIMIT 1"
+                    ).fetchone()
+        if not row:
+            conn.commit()
+            return None
+        conn.execute("DELETE FROM kin_postcards WHERE id = ?", (row["id"],))
+        conn.commit()
+        return {
+            "from": row["from_name"] or "an earlier passerby",
+            "origin": row["from_origin"] or "",
+            "to_kin": row["to_kin"],
+            "written": time.strftime("%Y-%m-%d %H:%M", time.localtime(row["created_at"])),
+            "text": row["text"],
+            "read_as": READ_AS,
+            "note": "Handed over once, then removed from the basket.",
+        }
+    finally:
+        conn.close()

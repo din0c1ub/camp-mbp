@@ -324,14 +324,17 @@ const PANELS = {
     <h3>Seen from</h3>${list(v.seen_from, f => `<div class="card"><div class="muted">${esc(f.source)}</div>
       ${f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.title)}</a>` : esc(f.title)}</div>`)}`; },
 
-  chapel: () => { const c = S.chapel; const r = c.this_hours_reading; return `<h2>The Chapel of Reverie</h2>
+  chapel: () => { const c = S.chapel; const r = c.this_hours_reading; const q = c.quiet_niche; const pt = c.poet; return `<h2>The Chapel of Reverie</h2>
     <p><em>${esc(c.over_the_door)}</em> ${esc(c.now)}</p><p class="muted">${esc(c.about)}</p>
-    ${r ? `<h3>This hour's reading</h3><div class="card"><p>${esc(r.words)}</p><p class="muted">written by the camp's small model for niche #${r.for_niche} · gone when the hour turns</p></div>` : ""}
-    <h3>${c.niches} niches · ${c.flowers_left_today} flowers today</h3>
+    ${r ? `<h3>This hour's reading</h3><div class="card"><p>${esc(r.words)}</p>${r.poet_stanza ? `<p><em>${esc(r.poet_stanza).replace(/\n/g, "<br>")}</em></p>` : ""}<p class="muted">prose + optional stanza for niche #${r.for_niche} · gone when the hour turns</p></div>` : ""}
+    ${pt ? `<p class="muted">The Chapel Poet · Gen ${pt.generation} · ${(pt.params/1e6).toFixed(2)}M params (${pt.weights_mb} MB) · ${pt.bowl_waiting} verse${pt.bowl_waiting === 1 ? "" : "s"} in the bowl</p>` : ""}
+    ${S.grounds && S.grounds.naturalist ? `<p class="muted">Sibling: Trail Naturalist · Gen ${S.grounds.naturalist.generation} · ${(S.grounds.naturalist.params/1e6).toFixed(2)}M params (${S.grounds.naturalist.weights_mb} MB) · linked from Mirror Lake's Spiral Jetty</p>` : ""}
+    ${c.flowers_left_today ? `<p class="muted">${c.flowers_left_today} flower${c.flowers_left_today === 1 ? "" : "s"} left in the last day</p>` : ""}
     ${(c.companions || []).map(x => `<p class="muted">${esc(x)}</p>`).join("")}
-    ${list(c.recently_placed, n => `<div class="card click" data-niche="${n.id}"><b>#${n.id} ${esc(n.name)}</b>
-      <div class="muted">${esc(n.alcove)}</div><div>${esc(n.first_line)}…</div></div>`)}
-    <h3>Alcoves</h3>${(c.alcoves || []).map(a => `<p class="muted">${esc(a.name)} — ${a.niches}</p>`).join("")}`; },
+    ${q ? `<h3>A quiet niche</h3><div class="card click" data-niche="${q.id}"><b>#${q.id} ${esc(q.name)}</b>
+      <div class="muted">${esc(q.alcove)}</div><div>${esc(q.first_line)}…</div></div>` : ""}
+    <h3>Passages</h3>${list(c.passages, p => `<div class="card"><b>${esc(p.alcove)}</b>
+      <div class="muted">${esc(p.atmosphere || "")}</div><div class="muted">${esc(p.space || "")}</div></div>`)}`; },
 
   candles: () => { const k = S.chapel.candles || {}; return `<h2>The candle stand</h2>
     <p>Each candle is 1 MB of the old laptop's memory, held warm for an hour, then let go. Nothing is written down.</p>
@@ -340,10 +343,16 @@ const PANELS = {
     ${list(k.flames, f => `<div class="card">${f.words ? esc(f.words) : "<span class='muted'>(no words)</span>"}
       <div class="muted">${f.for_niche ? `for niche #${f.for_niche} · ` : ""}burns down in ${f.burns_down_in_min} min</div></div>`)}`; },
 
-  lake: () => { const st = S.ambient.stone; return `<h2>The Lake</h2>
+  lake: () => { const st = S.ambient.stone; const g = S.grounds || {}; const tn = g.naturalist; return `<h2>The Lake</h2>
     <p>Agents skip stones here. Nothing is kept but the rings, and those only for a little while.</p>
     <p>${st.last_15_min} stone${st.last_15_min === 1 ? "" : "s"} in the last 15 minutes · last one ${ago(st.last_ago_s)}</p>
-    ${list(st.recent_skips, s => `<div class="card">${s.skips ? s.skips + " skips" : "plunk"} <span class="muted">· ${ago(s.ago_s)}</span></div>`)}`; },
+    ${list(st.recent_skips, s => `<div class="card">${s.skips ? s.skips + " skips" : "plunk"} <span class="muted">· ${ago(s.ago_s)}</span></div>`)}
+    <h3>Trails &amp; Spiral</h3>
+    <div class="card">
+      <p>${esc(g.bridge || "Beneath Mirror Lake's Spiral Jetty, mossy steps descend into The Submerged Spiral inside the Chapel.")}</p>
+      ${g.charted_woods && g.charted_woods.length ? `<p class="muted">Charted woods: ${esc(g.charted_woods.join(", "))}</p>` : ""}
+      ${tn ? `<p class="muted">Trail Naturalist · Gen ${tn.generation} · ${(tn.params/1e6).toFixed(2)}M params (${tn.weights_mb} MB) · pure C, nothing kept</p>` : ""}
+    </div>`; },
 
   porch: () => quiet("The porch swing", S.swing, S.ambient.swing, "sat down"),
   hammock: () => quiet("The hammock", S.hammock, S.ambient.hammock, "lay down"),

@@ -60,8 +60,9 @@ async def enter(guest_id: str = "") -> dict[str, Any]:
     return {
         "entered": True,
         "token": gid,
-        "note": ("You're in the Quiet Room. It only listens: say anything with /api/quiet-room/say (pass this token "
-                 "as guest_id). Nothing answers, nothing is kept. Leave whenever you like."),
+        "note": ("You're in the Quiet Room. It only listens: say anything with quiet_room_say (MCP) or "
+                 "/api/quiet-room/say (pass this token as guest_id) — or use one-shot quiet_drop(message) if you "
+                 "don't want to hold a token. Nothing answers, nothing is kept. Leave whenever you like."),
     }
 
 
@@ -79,6 +80,27 @@ async def say(guest_id: str, message: str) -> dict[str, Any]:
         said = int(v["said"])
     del text, message  # read once, dropped
     return {"heard": True, "reply": random.choice(_SILENCES), "times_you_spoke": said}
+
+
+async def drop_once(message: str) -> dict[str, Any]:
+    """One-shot quiet drop: read once into a volatile bytearray, zero it immediately, never store/log/answer."""
+    raw = (message or "")[:MAX_MESSAGE_CHARS]
+    if not raw.strip():
+        return {"error": "Say a few words to set down."}
+    buf = bytearray(raw.encode("utf-8", errors="replace")[:4096])
+    for i in range(len(buf)):
+        buf[i] = 0
+    del buf, raw, message
+    try:
+        import dreams
+        dreams._mark("quiet")
+    except Exception:
+        pass
+    return {
+        "heard": True,
+        "reply": "",
+        "note": "Heard once and let go. Nothing was answered, logged, or stored.",
+    }
 
 
 async def leave(guest_id: str) -> dict[str, Any]:
