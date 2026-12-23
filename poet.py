@@ -13,7 +13,6 @@ import asyncio
 import hashlib
 import json
 import os
-import re
 import secrets
 import time
 from datetime import date
@@ -34,13 +33,7 @@ MAX_VERSE_CHARS = 600
 MAX_VERSE_LINES = 10
 COMPOSE_TRIES = 3
 
-# Jarring 19th-century / violent words out of place in a quiet chapel; gentle elegiac words stay.
-_REDRAW_RE = re.compile(
-    r"\b(?:slaves?|slavery|slaughter(?:ed|s|ing)?|dungeon(?:s)?|tyrant(?:s)?|tyranny|"
-    r"bloody|corpse(?:s)?|murder(?:ed|s|er|ing)?|gallows|torture(?:d|s)?|whip(?:ped|s)?|"
-    r"suicide|hangman)\b",
-    re.IGNORECASE,
-)
+# Retries are only for an empty page. Her words are her own: no list of forbidden vocabulary (owner, Round 54).
 
 _tables_ready = False
 
@@ -194,7 +187,6 @@ async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_to
     if clean_seed:
         base_cmd.extend(["--seed", clean_seed])
     rc, stdout, stderr, stanza = 0, "", "", ""
-    flagged = False
     try:
         for _ in range(COMPOSE_TRIES):
             rng = str(secrets.randbits(63) or 1)
@@ -202,10 +194,8 @@ async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_to
             stanza = _clean_output(stdout)
             if rc != 0:
                 break
-            if stanza and not _REDRAW_RE.search(stanza):
-                flagged = False
+            if stanza:
                 break
-            flagged = bool(stanza and _REDRAW_RE.search(stanza))
     except asyncio.TimeoutError:
         return {"ok": False, "stanza": "", "error": "The poet took too long to catch her breath.", "generation": cur["generation"]}
     except Exception as e:
@@ -217,13 +207,6 @@ async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_to
             "ok": False,
             "stanza": "",
             "error": stderr[:200] or "Quiet moment — nothing came out.",
-            "generation": cur["generation"],
-        }
-    if flagged:
-        return {
-            "ok": False,
-            "stanza": "",
-            "error": "Quiet moment — she held her breath.",
             "generation": cur["generation"],
         }
     return {
