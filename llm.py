@@ -11,6 +11,7 @@ BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", str(Path.home() / "camp-mbp")))
 BITNET_URL = os.environ.get("CAMP_BITNET_URL", "http://127.0.0.1:8081")
 WARDROBE_URL = os.environ.get("CAMP_WARDROBE_URL", os.environ.get("CAMP_DREAMER_URL", "http://127.0.0.1:8082"))
 DEFAULT_WARDROBE_BODY = "qwen3-4b"
+CALM_VOICE_MODEL = os.environ.get("CAMP_CALM_MODEL", "qwen3-1.7b-tailored")
 
 _wardrobe_busy_model: Optional[str] = None
 
@@ -181,6 +182,19 @@ async def innkeeper_chat(
             text = _strip_think(data["choices"][0]["message"]["content"])
             return text or "*stirs the embers quietly*"
     except Exception as e:
+        try:
+            res = await wardrobe_chat(
+                CALM_VOICE_MODEL,
+                system_prompt,
+                user_message,
+                history=history,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+            if res.get("ok") and (res.get("text") or "").strip():
+                return res["text"]
+        except Exception:
+            pass
         return f"*the lodge lantern flickers — Innkeeper is catching its breath ({e})*"
 
 
