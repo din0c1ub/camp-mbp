@@ -16,7 +16,7 @@ MIN_AVAIL_MB=500
 MAX_SWAP_GROWTH_MB=1536
 QUIET_PATTERN="b223_heads.py|snl-pilot"
 
-cd "$EXP"; mkdir -p .done4 logs4
+cd "$EXP"; mkdir -p .done4 logs4 kv
 LOG="$EXP/logs4/run.log"
 status() { echo "$(date -Is) $*" | tee -a "$LOG"; echo "$(date -Is) [round 4] $*" > "$EXP/STATUS"; }
 done_() { touch "$EXP/.done4/$1"; }
@@ -49,7 +49,7 @@ run_test() {
   vmstat 5 > "logs4/${name}_vmstat.txt" & VM_PID=$!
   local r0; r0=$(sda_read_mb); local swap0; swap0=$(swap_mb)
   "$SERVER" -m "$Q4" --no-repack --host 127.0.0.1 --port $PORT -t 4 -c "$ctx" -np 1 -b 512 -ub 512 \
-      -fa on --reasoning-budget 0 --no-webui "$@" > "logs4/${name}_server.log" 2>&1 &
+      -fa on --reasoning-budget 0 --no-webui --cache-ram 0 --slot-save-path "$EXP/kv/" "$@" > "logs4/${name}_server.log" 2>&1 &
   SRV_PID=$!
   ( while kill -0 "$SRV_PID" 2>/dev/null; do
       if [ "$(avail_mb)" -lt $MIN_AVAIL_MB ] || [ $(( $(swap_mb) - swap0 )) -gt $MAX_SWAP_GROWTH_MB ]; then
@@ -58,6 +58,8 @@ run_test() {
       fi
       awk '/VmHWM/ {print int($2/1024)}' /proc/$SRV_PID/status > "logs4/${name}_peak_rss.txt" 2>/dev/null
       echo $(( $(swap_mb) - swap0 )) >> "logs4/${name}_swap_growth.txt"
+      prog=$(grep -o "progress = [0-9.]*, t = [0-9.]* s / [0-9.]* tokens per second" "logs4/${name}_server.log" 2>/dev/null | tail -1)
+      [ -n "$prog" ] && echo "$(date -Is) [round 4] $name: reading the text, $prog" > "$EXP/STATUS"
       sleep 5; done ) & GUARD_PID=$!
   for i in $(seq 1 180); do
     curl -s -m 5 "http://127.0.0.1:$PORT/health" | grep -q '"ok"' && break
@@ -98,7 +100,7 @@ Q = ("Answer these questions using only the text above. Answer briefly, one numb
 prompt = "Below is a long text with a few short camp notes hidden in it.\n\n<text>\n" + text + "\n</text>\n\n" + Q + " /no_think"
 t0 = time.time()
 r = call("/v1/chat/completions", {"messages": [{"role": "user", "content": prompt}], "max_tokens": 200,
-                                  "temperature": 0, "cache_prompt": False}, timeout=8 * 3600)
+                                  "temperature": 0, "cache_prompt": False}, timeout=72 * 3600)  # 32k ~13 h, 64k ~2 days on this CPU
 wall = time.time() - t0
 ans = r["choices"][0]["message"]["content"].strip(); a = ans.lower()
 lines = {int(l.strip()[0]): l.lower() for l in ans.splitlines() if l.strip()[:1].isdigit()}
@@ -115,6 +117,12 @@ out = {"test": name, "prompt_tokens": t.get("prompt_n"), "prompt_tok_s": t.get("
 print(json.dumps({k: v for k, v in out.items() if k != "answer"}))
 PY
   local rc=$?
+  if [ $rc -eq 0 ]; then   # Round 33 Q2: keep the processed context on the SSD so later questions skip the reading
+    status "$name: saving the processed context to kv/$name.bin"
+    curl -s -m 3600 -X POST "http://127.0.0.1:$PORT/slots/0?action=save" -H 'Content-Type: application/json' \
+      -d "{\"filename\": \"$name.bin\"}" > "logs4/${name}_slot_save.json"
+    ls -la "$EXP/kv/$name.bin" >> "$LOG" 2>&1
+  fi
   local peak swapmax; peak=$(cat "logs4/${name}_peak_rss.txt" 2>/dev/null); swapmax=$(sort -n "logs4/${name}_swap_growth.txt" 2>/dev/null | tail -1)
   echo "{\"ssd_read_mb\": $(( $(sda_read_mb) - r0 )), \"peak_rss_mb\": ${peak:-0}, \"max_swap_growth_mb\": ${swapmax:-0}, \"wall_s\": $(( $(date +%s) - t0 ))}" > "logs4/${name}_sys.json"
   cleanup; wait "$SRV_PID" 2>/dev/null; SRV_PID=""; GUARD_PID=""; VM_PID=""
@@ -126,7 +134,7 @@ PY
 run_test ctx08k  8192  7500  -ctk q8_0 -ctv q8_0
 run_test ctx16k 16384 15500  -ctk q8_0 -ctv q8_0
 run_test ctx32k 32768 31500  -ctk q8_0 -ctv q8_0
-run_test ctx64k 65536 63000  -ctk q4_0 -ctv q4_0 --rope-scaling yarn --rope-scale 2 --yarn-orig-ctx 32768
+# ctx64k (YaRN x2, q4_0 KV) dropped by the owner in Round 33: ~2 days of reading on this CPU.
 
 status "summary: writing RESULT4.md"
 python3 - "$EXP" <<'PY'
