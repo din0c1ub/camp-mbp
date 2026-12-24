@@ -522,6 +522,24 @@ def wander(alcove: str = "", page: int = 0) -> dict[str, Any]:
             out["founding_stanza"] = room_info["founding_stanza"]
         if room_info.get("inspired_by"):
             out["inspired_by"] = room_info["inspired_by"]
+    try:
+        import composer
+        playing = composer.get_room_music(target)
+        if playing:
+            out["playing_here"] = playing
+        adj: list[tuple[str, str]] = []
+        for nb in neighbors:
+            nb_name = nb.get("alcove", "")
+            rel = nb.get("relation", "adjacent archway")
+            if nb_name.lower().startswith("spiral jetty"):
+                adj.append(("Spiral Jetty", rel))
+            else:
+                adj.append((nb_name, rel))
+        bleed = composer.bleed_from(adj)
+        if bleed:
+            out["drifting_from_nearby"] = bleed
+    except Exception:
+        pass
     if not rows:
         out["note"] = f"Sunlight on {BAY_GLASS_FRONTS} empty glass bays; nothing has been carved in this wing yet."
     return out

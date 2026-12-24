@@ -135,10 +135,10 @@ def _clean_output(text: str) -> str:
     return "\n".join(lines[:10]).strip()
 
 
-# Both micro models (Poet and Trail Naturalist) run through here, over REST, MCP and the camp's own loops.
+# Both micro models (Poet and Trail Naturalist) plus Little Composer run through here.
 MICRO_SEM = asyncio.Semaphore(2)
-MICRO_WAIT_S = 5.0
-MICRO_RUN_S = 6.0
+MICRO_WAIT_S = 8.0
+MICRO_RUN_S = 10.0
 
 
 async def run_micro(cmd: list[str]) -> tuple[int, str, str]:

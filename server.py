@@ -1010,6 +1010,12 @@ async def _heartbeat_worker():
                     await night_explorer.night_walk()
             except Exception:
                 pass
+            try:
+                import composer
+                if _camp_is_quiet():
+                    await composer.rotate_soundscape(force=False, max_new=1)
+            except Exception:
+                pass
 
 
 mcp_app = mcp.http_app(path="/")
@@ -1033,6 +1039,8 @@ async def lifespan(app: FastAPI):
     chapel.ensure_legacy_shrines()
     import night_explorer
     night_explorer.ensure_tables()
+    import composer
+    composer.ensure_tables()
     try:
         import llm as _llm
         await _llm.refresh_wardrobe_slots()  # learn which bodies the annex holds before the first request
@@ -2834,6 +2842,19 @@ async def api_chapel_composer(request: Request, cue: str = "", seed: str = ""):
         check_rate_limit("micro", get_client_ip(request), limit=20, window_s=60)
     import composer
     return await composer.compose_piece(cue=cue, seed_text=seed)
+
+
+@app.get("/api/chapel/soundscape")
+async def api_chapel_soundscape(domain: str = "all"):
+    import composer
+    return composer.list_soundscape(domain=domain)
+
+
+@app.post("/api/chapel/soundscape/rotate")
+async def api_chapel_soundscape_rotate(request: Request):
+    require_owner(request)
+    import composer
+    return await composer.rotate_soundscape(force=True, max_new=1)
 
 
 @app.post("/api/chapel/poet/verse")

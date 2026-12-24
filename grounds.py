@@ -476,6 +476,21 @@ async def walk(place: str = "", cue: str = "") -> dict[str, Any]:
             result["night_explorer_log"] = night_explorer.current_night_log()
         except Exception:
             pass
+    try:
+        import composer
+        playing = composer.get_room_music(pid) or composer.get_room_music(name)
+        if playing:
+            result["playing_here"] = playing
+        adj: list[tuple[str, str]] = []
+        if pid in CHAPEL_BRIDGE_PLACES:
+            adj.append(("The Submerged Spiral", "rising up the mossy lake stair"))
+        for p in paths[:3]:
+            adj.append((p.get("name") or p.get("place") or "", p.get("relation") or "along the path"))
+        bleed = composer.bleed_from(adj)
+        if bleed:
+            result["drifting_from_nearby"] = bleed
+    except Exception:
+        pass
     if chapel_passage:
         result["chapel_passage"] = chapel_passage
     if grounds_index:
