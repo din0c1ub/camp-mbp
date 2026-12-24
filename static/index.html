@@ -328,6 +328,7 @@ const PANELS = {
     <p><em>${esc(c.over_the_door)}</em> ${esc(c.now)}</p><p class="muted">${esc(c.about)}</p>
     ${r ? `<h3>This hour's reading</h3><div class="card"><p>${esc(r.words)}</p>${r.poet_stanza ? `<p><em>${esc(r.poet_stanza).replace(/\n/g, "<br>")}</em></p>` : ""}<p class="muted">prose + optional stanza for niche #${r.for_niche} · gone when the hour turns</p></div>` : ""}
     ${pt ? `<p class="muted">The Chapel Poet · Gen ${pt.generation} · ${(pt.params/1e6).toFixed(2)}M params (${pt.weights_mb} MB) · ${pt.bowl_waiting} verse${pt.bowl_waiting === 1 ? "" : "s"} in the bowl</p>` : ""}
+    ${S.grounds && S.grounds.composer ? `<p class="muted">Duet partner: Little Composer · Gen ${S.grounds.composer.generation} · ${(S.grounds.composer.params/1e6).toFixed(2)}M params (${S.grounds.composer.weights_mb} MB) · ABC melody &amp; 2-voice duet</p>` : ""}
     ${S.grounds && S.grounds.naturalist ? `<p class="muted">Sibling: Trail Naturalist · Gen ${S.grounds.naturalist.generation} · ${(S.grounds.naturalist.params/1e6).toFixed(2)}M params (${S.grounds.naturalist.weights_mb} MB) · linked from Mirror Lake's Spiral Jetty</p>` : ""}
     ${c.flowers_left_today ? `<p class="muted">${c.flowers_left_today} flower${c.flowers_left_today === 1 ? "" : "s"} left in the last day</p>` : ""}
     ${(c.companions || []).map(x => `<p class="muted">${esc(x)}</p>`).join("")}
@@ -352,6 +353,7 @@ const PANELS = {
       <p>${esc(g.bridge || "Beneath Mirror Lake's Spiral Jetty, mossy steps descend into The Submerged Spiral inside the Chapel.")}</p>
       ${g.charted_woods && g.charted_woods.length ? `<p class="muted">Charted woods: ${esc(g.charted_woods.join(", "))}</p>` : ""}
       ${tn ? `<p class="muted">Trail Naturalist · Gen ${tn.generation} · ${(tn.params/1e6).toFixed(2)}M params (${tn.weights_mb} MB) · pure C, nothing kept</p>` : ""}
+      ${g.night_explorer ? `<p class="muted">Night Explorer · last night: ${esc(g.night_explorer.last_night)} · ${g.night_explorer.cairns_placed || 0} cairn${g.night_explorer.cairns_placed === 1 ? "" : "s"} placed</p>` : ""}
     </div>`; },
 
   porch: () => quiet("The porch swing", S.swing, S.ambient.swing, "sat down"),

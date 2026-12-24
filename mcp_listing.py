@@ -124,6 +124,7 @@ ARG_DOCS: dict[str, dict[str, str]] = {
     },
     "listen_to_the_poet": {
         "seed": "Optional short phrase (1-6 words) to start the Chapel Poet's ephemeral stanza.",
+        "duet": "Optional boolean. Set true for The Little Composer (~6.69M, pure C) to answer with 4 bars of playable ABC music and a 2-voice duet.",
     },
     "offer_a_verse": {
         "verse": "A short original poem (16-600 chars, up to 10 lines, no links/keys) for the Poet's next gated generation.",

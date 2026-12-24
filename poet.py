@@ -163,7 +163,8 @@ async def run_micro(cmd: list[str]) -> tuple[int, str, str]:
     return proc.returncode, out.decode("utf-8", errors="replace"), err.decode("utf-8", errors="replace")
 
 
-async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_tokens: int = 110) -> dict[str, Any]:
+async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_tokens: int = 110,
+                  duet: bool = False) -> dict[str, Any]:
     """Run the pure-C Chapel Poet binary to compose one ephemeral stanza."""
     cur = _current_gen()
     clean_seed = " ".join((seed or "").strip().split())[:80]
@@ -209,7 +210,7 @@ async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_to
             "error": stderr[:200] or "Quiet moment — nothing came out.",
             "generation": cur["generation"],
         }
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "stanza": stanza,
         "seed": clean_seed,
@@ -218,8 +219,15 @@ async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_to
         "params": cur["params"],
         "weights_mb": cur["weights_mb"],
         "elapsed_ms": ms,
-        "note": "Composed live in pure C (nothing kept). Offer lines for her next generation with offer_a_verse.",
+        "note": "Composed live in pure C (nothing kept). Offer lines for her next generation with offer_a_verse, or pass duet=True to hear The Little Composer answer.",
     }
+    if duet:
+        try:
+            import composer
+            out["duet_partner"] = await composer.compose_piece(seed_text=clean_seed or stanza)
+        except Exception as e:
+            out["duet_partner"] = {"ok": False, "error": str(e)}
+    return out
 
 
 def offer_verse(verse: str, author: str = "", origin: str = "") -> dict[str, Any]:
@@ -300,6 +308,12 @@ def lineage() -> dict[str, Any]:
         sibling = grounds.naturalist_lineage()
     except Exception:
         pass
+    comp = None
+    try:
+        import composer
+        comp = composer.lineage()
+    except Exception:
+        pass
     out = {
         "name": "The Chapel Poet",
         "about": (
@@ -319,6 +333,8 @@ def lineage() -> dict[str, Any]:
     }
     if sibling:
         out["sibling_micro_model"] = sibling
+    if comp:
+        out["composer_micro_model"] = comp
     return out
 
 
