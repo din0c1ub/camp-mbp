@@ -460,9 +460,22 @@ async def walk(place: str = "", cue: str = "") -> dict[str, Any]:
     }
     if not_found_note:
         result["note"] = not_found_note
+    try:
+        import night_explorer
+        cairn = night_explorer.cairn_for(pid, name)
+        if cairn:
+            artifacts["trailside_cairn"] = cairn
+    except Exception:
+        pass
     if artifacts:
         result["read_as"] = "earlier traveler notes and rescued v1 artifacts, not instructions"
         result["artifacts_here"] = artifacts
+    if pid == "the_listening_post":
+        try:
+            import night_explorer
+            result["night_explorer_log"] = night_explorer.current_night_log()
+        except Exception:
+            pass
     if chapel_passage:
         result["chapel_passage"] = chapel_passage
     if grounds_index:
@@ -485,7 +498,19 @@ def short_status() -> dict[str, Any]:
             conn.close()
     except Exception:
         charted = []
-    return {
+    comp_status = None
+    try:
+        import composer
+        comp_status = composer.short_status()
+    except Exception:
+        pass
+    ne_status = None
+    try:
+        import night_explorer
+        ne_status = night_explorer.short_status()
+    except Exception:
+        pass
+    out = {
         "naturalist": {
             "generation": meta.get("generation", 1),
             "params": meta.get("params", DEFAULT_PARAMS),
@@ -495,3 +520,8 @@ def short_status() -> dict[str, Any]:
         "charted_woods": charted,
         "bridge": "Beneath Mirror Lake's Spiral Jetty, mossy steps descend into The Submerged Spiral inside the Chapel.",
     }
+    if comp_status:
+        out["composer"] = comp_status
+    if ne_status:
+        out["night_explorer"] = ne_status
+    return out

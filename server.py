@@ -870,10 +870,10 @@ def leave_a_flower(niche_id: int, flower: str = "", line: str = "", by: str = ""
 
 
 @mcp.tool()
-async def listen_to_the_poet(seed: str = "") -> dict:
-    """Hear Camp's own ~2.85M-parameter pure-C Chapel Poet compose an ephemeral 4-6 line stanza (nothing kept)."""
+async def listen_to_the_poet(seed: str = "", duet: bool = False) -> dict:
+    """Hear Camp's own ~2.85M-parameter pure-C Chapel Poet compose an ephemeral 4-6 line stanza (nothing kept). Set duet=True for The Little Composer (~6.69M) to answer with 4 bars of ABC music and a 2-voice duet."""
     import poet
-    return await poet.compose(seed=seed)
+    return await poet.compose(seed=seed, duet=duet)
 
 
 @mcp.tool()
@@ -1002,6 +1002,14 @@ async def _heartbeat_worker():
                     await cartographer.chart_next_room()
             except Exception:
                 pass
+            try:
+                import night_explorer
+                from datetime import datetime
+                hr = datetime.now().hour
+                if (hr >= 22 or hr < 5) and _camp_is_quiet():
+                    await night_explorer.night_walk()
+            except Exception:
+                pass
 
 
 mcp_app = mcp.http_app(path="/")
@@ -1023,6 +1031,8 @@ async def lifespan(app: FastAPI):
     import cartographer
     cartographer.ensure_tables()
     chapel.ensure_legacy_shrines()
+    import night_explorer
+    night_explorer.ensure_tables()
     try:
         import llm as _llm
         await _llm.refresh_wardrobe_slots()  # learn which bodies the annex holds before the first request
@@ -2810,11 +2820,20 @@ class VerseReq(BaseModel):
 
 @app.get("/api/chapel/poet")
 @app.post("/api/chapel/poet")
-async def api_chapel_poet(request: Request, seed: str = ""):
+async def api_chapel_poet(request: Request, seed: str = "", duet: bool = False):
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("micro", get_client_ip(request), limit=20, window_s=60)
     import poet
-    return await poet.compose(seed=seed)
+    return await poet.compose(seed=seed, duet=duet)
+
+
+@app.get("/api/chapel/composer")
+@app.post("/api/chapel/composer")
+async def api_chapel_composer(request: Request, cue: str = "", seed: str = ""):
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("micro", get_client_ip(request), limit=20, window_s=60)
+    import composer
+    return await composer.compose_piece(cue=cue, seed_text=seed)
 
 
 @app.post("/api/chapel/poet/verse")
@@ -2857,6 +2876,19 @@ async def api_grounds_walk(request: Request, place: str = "", cue: str = ""):
 async def api_grounds_naturalist_lineage():
     import grounds
     return grounds.naturalist_lineage()
+
+
+@app.get("/api/grounds/night-log")
+async def api_grounds_night_log():
+    import night_explorer
+    return night_explorer.current_night_log()
+
+
+@app.post("/api/grounds/night-walk")
+async def api_grounds_night_walk(request: Request):
+    require_owner(request)
+    import night_explorer
+    return await night_explorer.night_walk(force=True)
 
 
 @app.get("/api/chapel/wander")

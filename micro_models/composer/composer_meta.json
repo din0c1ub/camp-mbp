@@ -1,0 +1,20 @@
+{
+  "name": "The Little Composer",
+  "generation": 1,
+  "params": 6689024,
+  "vocab_size": 1024,
+  "dim": 256,
+  "hidden_dim": 704,
+  "n_layers": 8,
+  "n_heads": 8,
+  "max_seq_len": 256,
+  "pd_entries": 7259,
+  "choir_entries": 480,
+  "gen0_val_loss": 2.6563,
+  "gen1_val_loss": 2.697,
+  "best_val_loss": 2.6563,
+  "best_stage": "gen0",
+  "weights_mb": 12.77,
+  "weights_sha": "65f17e20a3a78e44",
+  "trained_at": "2026-12-24 12:32:07"
+}
