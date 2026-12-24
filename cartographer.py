@@ -546,6 +546,14 @@ async def chart_next_room(force: bool = False, domain: str = "auto") -> dict[str
         conn.commit()
     finally:
         conn.close()
+    try:
+        import composer
+        await composer.compose_for_room(
+            name.lower(), name, domain=chosen_domain, kind=kind,
+            hint_text=f"{architecture} {light} {sound}",
+        )
+    except Exception:
+        pass
     return get_map(room=name)
 
 
@@ -589,6 +597,14 @@ def get_room(name: str) -> dict[str, Any] | None:
             "leads_to": "Spiral Jetty (Mirror Lake)",
             "how": "walk_the_grounds(place='spiral_jetty')",
         }
+    try:
+        import composer
+        rm = composer.get_room_music(row["name"])
+        if rm:
+            key_sig, bars = composer.extract_key_and_bars(rm["abc_score"])
+            out["playing_here"] = {"key": key_sig or rm["key"], "bars": bars, "composed": rm["composed"]}
+    except Exception:
+        pass
     return out
 
 

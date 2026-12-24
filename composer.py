@@ -129,8 +129,8 @@ async def compose_piece(cue: str = "", seed_text: str = "", temp: float = 0.72) 
         str(BIN_PATH),
         "--model", str(COMPOSER_WEIGHTS),
         "--seed", chosen_cue + "\n",
-        "--max-lines", "12",
-        "--max-tokens", "170",
+        "--max-lines", "14",
+        "--max-tokens", "210",
         "--temp", f"{max(0.2, min(float(temp or 0.72), 1.2)):.2f}",
         "--top-p", "0.88",
         "--rep-penalty", "1.06",
@@ -200,5 +200,335 @@ def short_status() -> dict[str, Any]:
         "params": meta.get("params", DEFAULT_PARAMS),
         "weights_mb": meta.get("weights_mb", 12.78),
         "ready": bool(BIN_PATH.exists() and COMPOSER_WEIGHTS.exists()),
-        "how": "listen_to_the_poet(seed=..., duet=True) · GET /api/chapel/composer",
+        "how": "listen_to_the_poet(seed=..., duet=True) · GET /api/chapel/composer · GET /api/chapel/soundscape",
+    }
+
+
+# ------------------------------------------------------------------ Round 56: Garden of Memory soundscape
+SOUND_PLACE_IDS = (
+    "pine_trail", "lake_dock", "spiral_jetty", "solitude_spiral", "coastline_art",
+    "the_legacy_core", "the_listening_post", "hammock_grove", "proton_peak_observatory",
+    "the_summit_lookout", "the_resting_spot", "ridgecrest_switchback", "eagle_s_nest_trail",
+    "campfire",
+)
+ROTATE_AFTER_S = 22 * 3600
+_music_tables_ready = False
+_NOTE_RE = re.compile(r"(\||z[0-9/]*|\^?_?=?[A-Ga-g][,']*[0-9/]*)")
+
+
+def ensure_tables() -> None:
+    global _music_tables_ready
+    if _music_tables_ready:
+        return
+    from db import get_conn
+    conn = get_conn()
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS room_music (
+                room_key TEXT PRIMARY KEY,
+                room_name TEXT NOT NULL,
+                domain TEXT NOT NULL DEFAULT 'chapel',
+                kind TEXT NOT NULL DEFAULT 'alcove',
+                cue TEXT NOT NULL DEFAULT '',
+                key_sig TEXT NOT NULL DEFAULT '',
+                abc_score TEXT NOT NULL,
+                chime_strip TEXT NOT NULL DEFAULT '',
+                duet TEXT NOT NULL DEFAULT '',
+                acoustic_note TEXT NOT NULL DEFAULT '',
+                composed_at REAL NOT NULL
+            );
+            """
+        )
+        conn.commit()
+        _music_tables_ready = True
+    finally:
+        conn.close()
+
+
+def extract_key_and_bars(abc_score: str) -> tuple[str, str]:
+    key_sig, bars = "", ""
+    for line in (abc_score or "").splitlines():
+        s = line.strip()
+        if s.startswith("K:") and not key_sig:
+            key_sig = s[2:].strip()[:10]
+        elif s.startswith("|") and not bars:
+            parts = [p for p in s.split("|") if p.strip()]
+            bars = "|" + "|".join(parts[:2]) + "|" if parts else s[:42]
+    return key_sig, bars
+
+
+def abc_chime_strip(abc_score: str, width: int = 34) -> str:
+    """Pure-Python 3-line ASCII chime comb visualizing ABC melody contour (hi / mid / lo)."""
+    melody = ""
+    for line in (abc_score or "").splitlines():
+        s = line.strip()
+        if s.startswith("|"):
+            melody = s
+            break
+    if not melody:
+        return ""
+    hi, mid, lo = [], [], []
+    for tok in _NOTE_RE.findall(melody):
+        if len(mid) >= width:
+            break
+        if tok == "|":
+            hi.append("|")
+            mid.append("|")
+            lo.append("|")
+        elif tok.startswith("z"):
+            hi.append(" ")
+            mid.append(".")
+            lo.append(" ")
+        else:
+            core = tok.lstrip("^_=")
+            ch = core[0] if core else "G"
+            if "," in core:
+                hi.append(" ")
+                mid.append(" ")
+                lo.append("o")
+            elif ch.islower():
+                hi.append("o")
+                mid.append(" ")
+                lo.append(" ")
+            else:
+                hi.append(" ")
+                mid.append("o")
+                lo.append(" ")
+    if not mid:
+        return ""
+    return "\n".join(["".join(hi).rstrip(), "".join(mid).rstrip(), "".join(lo).rstrip()])
+
+
+def _acoustic_note(room_name: str, kind: str, domain: str, key_sig: str) -> str:
+    low = (room_name + " " + kind).lower()
+    if any(w in low for w in ("spiral", "basalt", "cavern", "cistern", "adiantum", "stairwell")):
+        surface = "long slow tail off wet basalt and cool water"
+    elif any(w in low for w in ("fountain", "lake", "pool", "creek", "oxbow", "coastline")):
+        surface = "soft water-surface shimmer, gently doubled"
+    elif any(w in low for w in ("glass", "oculus", "cloister", "reading", "listening")):
+        surface = "warm resonance under glass and low stone arches"
+    elif any(w in low for w in ("peak", "summit", "ridge", "eagle")):
+        surface = "thin bright carry across open high ridge wind"
+    elif any(w in low for w in ("pine", "hammock", "grove", "clearing", "campfire", "resting")):
+        surface = "muted cedar decay, absorbed softly by pine needles"
+    else:
+        surface = "quiet unhurried resonance across stone and air"
+    k = f"in {key_sig} — " if key_sig else ""
+    return f"{k}{surface}"
+
+
+async def compose_for_room(
+    room_key: str,
+    room_name: str,
+    domain: str = "chapel",
+    kind: str = "alcove",
+    hint_text: str = "",
+) -> dict[str, Any]:
+    ensure_tables()
+    piece = await compose_piece(seed_text=f"{room_name} {kind} {hint_text}")
+    if not piece.get("ok"):
+        return piece
+    abc_score = piece.get("abc_score") or ""
+    key_sig, _ = extract_key_and_bars(abc_score)
+    strip = abc_chime_strip(abc_score)
+    anote = _acoustic_note(room_name, kind, domain, key_sig)
+    now = time.time()
+    from db import get_conn
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO room_music "
+            "(room_key, room_name, domain, kind, cue, key_sig, abc_score, chime_strip, duet, acoustic_note, composed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                room_key.lower(),
+                room_name,
+                domain,
+                kind,
+                piece.get("cue", ""),
+                key_sig,
+                abc_score,
+                strip,
+                piece.get("duet", ""),
+                anote,
+                now,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_room_music(room_key) or piece
+
+
+def get_room_music(room_key_or_name: str) -> dict[str, Any] | None:
+    ensure_tables()
+    target = (room_key_or_name or "").strip().lower()
+    if not target:
+        return None
+    from db import get_conn
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT * FROM room_music WHERE room_key = ? OR LOWER(room_name) = ? LIMIT 1",
+            (target, target),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    meta = _load_meta()
+    return {
+        "composer": f"The Little Composer (Gen {meta.get('generation', 1)}, {meta.get('params', DEFAULT_PARAMS):,} params)",
+        "key": row["key_sig"],
+        "acoustic_note": row["acoustic_note"],
+        "abc_score": row["abc_score"],
+        "chime_strip": row["chime_strip"],
+        "duet": row["duet"],
+        "composed": time.strftime("%Y-%m-%d", time.localtime(row["composed_at"])),
+    }
+
+
+def bleed_from(neighbors: list[tuple[str, str]], limit: int = 3) -> list[dict[str, str]]:
+    """Return faint ABC barline bleed snippets drifting in from connected adjacent rooms/ruins."""
+    ensure_tables()
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    from db import get_conn
+    conn = get_conn()
+    try:
+        for ref, relation in neighbors:
+            t = (ref or "").strip().lower()
+            if not t or t in seen:
+                continue
+            row = conn.execute(
+                "SELECT room_name, key_sig, abc_score FROM room_music "
+                "WHERE room_key = ? OR LOWER(room_name) = ? LIMIT 1",
+                (t, t),
+            ).fetchone()
+            if not row or row["room_name"].lower() in seen:
+                continue
+            seen.add(row["room_name"].lower())
+            seen.add(t)
+            key_sig, bars = extract_key_and_bars(row["abc_score"])
+            k = key_sig or row["key_sig"] or "?"
+            out.append({
+                "from": row["room_name"],
+                "relation": relation,
+                "key": k,
+                "bars": bars,
+                "note": f"Faintly drifting from {row['room_name']} ({relation}, {k}): {bars}",
+            })
+            if len(out) >= limit:
+                break
+    finally:
+        conn.close()
+    return out
+
+
+def _candidate_rooms(conn: Any) -> list[dict[str, str]]:
+    cands: dict[str, dict[str, str]] = {}
+    for r in conn.execute("SELECT name, kind, domain, architecture, light, sound FROM chapel_rooms").fetchall():
+        key = r["name"].lower()
+        cands[key] = {
+            "key": key,
+            "name": r["name"],
+            "domain": r["domain"] or "chapel",
+            "kind": r["kind"] or "alcove",
+            "hint": f"{r['architecture'] or ''} {r['light'] or ''} {r['sound'] or ''}",
+        }
+    ph = ",".join("?" for _ in SOUND_PLACE_IDS)
+    for p in conn.execute(
+        f"SELECT place_id, name, kind, description FROM places WHERE place_id IN ({ph})",
+        SOUND_PLACE_IDS,
+    ).fetchall():
+        key = p["place_id"].lower()
+        # Avoid duplicate row when a woods root shares the exact name of a v1 place.
+        name_lc = p["name"].lower()
+        if name_lc in cands:
+            continue
+        cands[key] = {
+            "key": key,
+            "name": p["name"],
+            "domain": "woods",
+            "kind": p["kind"] or "trail",
+            "hint": p["description"] or "",
+        }
+    return list(cands.values())
+
+
+async def rotate_soundscape(force: bool = False, max_new: int = 1) -> dict[str, Any]:
+    """Score newly discovered rooms/ruins, or slowly rotate the oldest piece (~1 room/day when quiet)."""
+    ensure_tables()
+    from db import get_conn
+    conn = get_conn()
+    try:
+        cands = _candidate_rooms(conn)
+        existing = {
+            r["room_key"]: float(r["composed_at"])
+            for r in conn.execute("SELECT room_key, composed_at FROM room_music").fetchall()
+        }
+        newest = max(existing.values()) if existing else 0.0
+    finally:
+        conn.close()
+
+    missing = [c for c in cands if c["key"] not in existing]
+    updated: list[str] = []
+    if missing:
+        for c in missing[: max(1, int(max_new))]:
+            res = await compose_for_room(c["key"], c["name"], c["domain"], c["kind"], c["hint"])
+            if res.get("abc_score"):
+                updated.append(c["name"])
+        return {"mode": "scored_new", "updated": updated, "remaining_unscored": max(0, len(missing) - len(updated))}
+
+    if not force and (time.time() - newest) < ROTATE_AFTER_S:
+        return {"skipped": True, "reason": "Soundscape rotated recently."}
+
+    if not cands:
+        return {"skipped": True, "reason": "No rooms available."}
+    oldest = min(cands, key=lambda c: existing.get(c["key"], 0.0))
+    res = await compose_for_room(oldest["key"], oldest["name"], oldest["domain"], oldest["kind"], oldest["hint"])
+    if res.get("abc_score"):
+        updated.append(oldest["name"])
+    return {"mode": "rotated_oldest", "updated": updated}
+
+
+def list_soundscape(domain: str = "all") -> dict[str, Any]:
+    ensure_tables()
+    dom = (domain or "all").strip().lower()
+    if dom not in ("chapel", "woods", "all"):
+        dom = "all"
+    from db import get_conn
+    conn = get_conn()
+    try:
+        if dom == "all":
+            rows = conn.execute("SELECT * FROM room_music ORDER BY domain ASC, room_name ASC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM room_music WHERE domain = ? ORDER BY room_name ASC", (dom,)
+            ).fetchall()
+    finally:
+        conn.close()
+    items = []
+    for r in rows:
+        key_sig, bars = extract_key_and_bars(r["abc_score"])
+        items.append({
+            "room": r["room_name"],
+            "domain": r["domain"],
+            "kind": r["kind"],
+            "key": key_sig or r["key_sig"],
+            "bars": bars,
+            "acoustic_note": r["acoustic_note"],
+            "composed": time.strftime("%Y-%m-%d", time.localtime(r["composed_at"])),
+        })
+    return {
+        "about": (
+            "Garden of Memory soundscape: every Chapel room and outer Camp clearing/ruin carries a living "
+            "4-bar ABC piece composed by The Little Composer (6.69M, pure C), slowly rotating one room a day "
+            "and bleeding faintly through adjoining archways and the mossy Mirror Lake stair."
+        ),
+        "domain_filter": dom,
+        "rooms_playing": len(items),
+        "program": items,
+        "how": "Walk with wander_chapel(alcove=...) or walk_the_grounds(place=...) to hear playing_here and drifting_from_nearby.",
     }
