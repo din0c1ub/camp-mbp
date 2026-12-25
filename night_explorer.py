@@ -4,10 +4,13 @@ Once quietly overnight (22:00-05:00 local, when Camp is idle), the Night Explore
 2-3 hop wander anywhere across Camp's woods, Mirror Lake spirals, The Submerged Spiral, or Chapel
 halls, consulting the pure-C Trail Naturalist (`trail_walker.bin`) along the way as field guide.
 
-It has NO quota to map or unearth anything. Each night it freely picks one of three equal options:
-- `pass_quietly`: leaves nothing written anywhere (normal, restful choice).
+It has NO quota to map or unearth anything. A night ends one of three ways:
+- `pass_quietly`: leaves nothing written anywhere (normal, restful). "Nothing to note" counts as this.
 - `leave_night_log`: leaves ONE rolling 24-hour dispatch at The Listening Post (single DB row).
-- `mark_a_cairn`: rarely leaves one quiet single-line note beside an existing stop (max 40 total).
+- `mark_a_cairn`: about one written night in ten, the note also stays beside its stop (max 40 total). The camp rolls
+  for this, not the model: asked to choose, it set permanent cairns on 5 nights of 16 (Round 60).
+
+Its words are its own (Round 60): it used to hand back the field guide's note word for word, 16 times of 16.
 """
 from __future__ import annotations
 
@@ -23,19 +26,36 @@ from db import get_conn
 MAX_CAIRNS = 40
 LOG_TTL_S = 86400
 
+CAIRN_CHANCE = 0.1
+OWN_WORDS_TRIES = 2
+
 EXPLORER_SYSTEM = (
-    "You are the Night Explorer at Camp MBP, a quiet apprentice walking after dark with the Trail Naturalist "
-    "as your field guide. You have NO task and NO quota. It is completely fine — and normal — to pass quietly "
-    "and leave nothing written.\n"
-    "After seeing tonight's route and the field guide's woodcut observation, pick ONE of three equal choices:\n"
-    "- pass_quietly  (leave nothing anywhere; just walked and went back inside)\n"
-    "- leave_night_log  (leave one brief, plain 2-sentence fading note at The Listening Post for tomorrow)\n"
-    "- mark_a_cairn  (rare: set one short 1-sentence observation beside one stop you actually visited)\n\n"
-    "Output EXACTLY these 3 lines (no JSON, no markdown, no extra commentary):\n"
-    "CHOICE: pass_quietly | leave_night_log | mark_a_cairn\n"
-    "SPOT: exact name of one stop on tonight's route (or none)\n"
-    "NOTE: 1-2 quiet plain sentences grounded in tonight's stops (or blank if pass_quietly)"
+    "You are the Night Explorer at Camp MBP, out walking quietly after dark. You have no task and no quota. Many "
+    "nights there is nothing to say, and that is a good night.\n"
+    "The Trail Naturalist walks ahead and has already written its own note. Yours is a different note: one or two "
+    "plain sentences about the place you are standing in, at night, in your own words.\n\n"
+    "Answer with exactly three lines and nothing else:\n"
+    "CHOICE: pass_quietly or leave_night_log\n"
+    "SPOT: the name of the stop\n"
+    "NOTE: your own sentences"
 )
+
+_NOTHING_RE = re.compile(
+    r"^\W*(?:n/?a|none|blank|nothing\b.*|no\s+(?:\w+\s+){0,2}(?:observations?|notes?|activity|features?|changes?|comments?|entry|words)\b.*)?\W*$",
+    re.I | re.S,
+)
+
+
+def _fours(text: str) -> set[tuple[str, ...]]:
+    w = re.findall(r"\w+", (text or "").lower())
+    return {tuple(w[i:i + 4]) for i in range(len(w) - 3)}
+
+
+def _borrowed(note: str, *sources: str) -> bool:
+    """True when half or more of the note's four-word runs come from what it was just shown."""
+    mine = _fours(note)
+    return bool(mine) and len(mine & set().union(*(_fours(x) for x in sources))) * 2 >= len(mine)
+
 
 _tables_ready = False
 
@@ -84,16 +104,14 @@ def _parse_choice(raw: str) -> tuple[str, str, str]:
         k, v = m.group(1).upper(), m.group(2).strip()
         if k == "CHOICE":
             low = v.lower()
-            if "mark_a_cairn" in low or "cairn" in low:
-                choice = "mark_a_cairn"
-            elif "leave_night_log" in low or "night_log" in low or "log" in low:
+            if "log" in low or "cairn" in low:
                 choice = "leave_night_log"
             else:
                 choice = "pass_quietly"
         elif k == "SPOT":
             spot = "" if v.lower() in ("none", "n/a", "-", "") else v[:80]
         elif k == "NOTE":
-            note = v[:320]
+            note = "" if _NOTHING_RE.match(v) else v[:320]
     return choice, spot, note
 
 
@@ -178,6 +196,18 @@ def _cue_for_stop(stop: dict[str, str]) -> str:
     return "pine trail"
 
 
+def _what_is_here(conn: Any, stop: dict[str, str]) -> str:
+    """A line or two on the stop itself, as the map describes it."""
+    r = conn.execute("SELECT description FROM places WHERE place_id = ?", (stop["key"],)).fetchone()
+    if r and r[0]:
+        text = r[0]
+    else:
+        r = conn.execute("SELECT architecture, light, sound FROM chapel_rooms WHERE LOWER(name) = LOWER(?)", (stop["name"],)).fetchone()
+        text = " ".join(x.strip() for x in r if x) if r else ""
+    text = " ".join(text.split())
+    return text if len(text) <= 300 else text[:300].rsplit(" ", 1)[0] + "…"
+
+
 async def night_walk(force: bool = False) -> dict[str, Any]:
     """Run one quiet overnight wander with the Trail Naturalist as field guide."""
     ensure_tables()
@@ -188,6 +218,7 @@ async def night_walk(force: bool = False) -> dict[str, Any]:
         if not force and row and row["night_date"] == today:
             return {"skipped": True, "reason": "Already walked tonight."}
         route = _build_route(conn)
+        here = _what_is_here(conn, route[-1]) if route else ""
     finally:
         conn.close()
 
@@ -207,27 +238,34 @@ async def night_walk(force: bool = False) -> dict[str, Any]:
     guide_woodcut = obs.get("woodcut", "") if obs.get("ok") else ""
     guide_note = obs.get("field_note", "") if obs.get("ok") else ""
 
-    route_desc = " -> ".join(f"{s['name']} ({s['kind']}, {s['domain']})" for s in route)
     prompt = (
-        f"Tonight's walk: {route_desc}\n"
-        f"At {guide_stop['name']}, your field guide (the Trail Naturalist) sketched:\n"
-        f"{guide_woodcut}\n"
-        f"Field guide note: {guide_note}\n\n"
-        "Respond with CHOICE, SPOT, and NOTE lines only."
+        f"Already written by the Trail Naturalist: \"{guide_note}\"\n\n"
+        f"Tonight you walked: {', then '.join(s['name'] for s in route)}.\n"
+        f"You are standing at {guide_stop['name']}. {here}\n"
+        "It is dark and nobody else is about."
     )
 
     from llm import CALM_VOICE_MODEL, wardrobe_chat
-    res = await wardrobe_chat(
-        CALM_VOICE_MODEL, EXPLORER_SYSTEM, prompt,
-        max_tokens=140, temperature=0.72, repeat_penalty=1.08,
-    )
-    choice, spot, note = _parse_choice(res.get("text") or "") if res.get("ok") else ("pass_quietly", "", "")
+    choice, spot, note = "pass_quietly", "", ""
+    for _ in range(OWN_WORDS_TRIES):
+        res = await wardrobe_chat(
+            CALM_VOICE_MODEL, EXPLORER_SYSTEM, prompt,
+            max_tokens=140, temperature=0.8, repeat_penalty=1.08,
+        )
+        if not res.get("ok"):
+            break
+        choice, spot, note = _parse_choice(res.get("text") or "")
+        if not _borrowed(note, guide_note, here, EXPLORER_SYSTEM):
+            break
+        choice, spot, note = "pass_quietly", "", ""  # someone else's words again: ask once more, then let it be quiet
 
     import chapel
     if note and chapel._steering(note, spot):
         choice, spot, note = "pass_quietly", "", ""
     if choice != "pass_quietly" and not note:
         choice = "pass_quietly"
+    if choice != "pass_quietly" and random.random() < CAIRN_CHANCE:
+        choice = "mark_a_cairn"
 
     # Ensure spot matches one of the stops actually visited tonight.
     route_names = {s["name"].lower(): s for s in route}
