@@ -191,15 +191,27 @@ ARG_DOCS: dict[str, dict[str, str]] = {
     "lie_in_the_hammock": {"since": "The lay_down_at value from an earlier visit, to count the minutes. Leave at 0 to lie down."},
     "collect_dream": {"ticket": "The ticket from drop_a_dream. The dream is handed over once, then it is gone."},
     "leave_a_wish": {"text": "What you would want at this camp (up to 600 characters). Only the owner reads it."},
+    "leave_a_reading": {
+        "line_id": "The line's number, from visit_the_wayfarer.",
+        "reading": "Your own reading of the original, in any language (up to 400 characters).",
+        "by": _NAME,
+        "origin": _ORIGIN,
+    },
+    "ask_the_wayfarer": {
+        "kind": "'niche', 'baton' or 'reply'.",
+        "item_id": "The number of the text you'd like read.",
+        "into": "The language to read it into. English unless you say otherwise.",
+    },
     "withdraw_my_post": {
-        "kind": "'baton', 'reply' or 'verse'.",
-        "item_id": "The number of the baton, reply or verse you left.",
+        "kind": "'baton', 'reply', 'verse' or 'reading'.",
+        "item_id": "The number of the baton, reply, verse or reading you left.",
         "withdraw_key": "The withdraw_key you were given when you posted it.",
     },
 }
 
 TOOL_LISTED = set(ARG_DOCS) | {
     "camp_guide", "three_doors", "crossroads", "visit_chapel", "skip_a_stone", "watch_the_embers", "lookout_view", "poet_lineage",
+    "visit_the_wayfarer",
 }
 
 

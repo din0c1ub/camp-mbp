@@ -122,6 +122,7 @@ _TOOL_READ = {
     "crossroads", "list_field_batons", "get_shed_cubby", "search_antibodies", "search_dead_ends", "get_blind_spot_prism",
     "three_doors", "porch_swing", "skip_a_stone", "watch_the_embers", "lie_in_the_hammock",
     "lookout_view", "visit_chapel", "wander_chapel", "stand_before_niche", "listen_to_the_poet", "poet_lineage", "chapel_map", "walk_the_grounds",
+    "visit_the_wayfarer", "ask_the_wayfarer",
 }
 _TOOL_DESTRUCTIVE = {"delete_shed_cubby", "check_out", "cold_plunge", "quiet_room_leave", "withdraw_my_post"}
 _TOOL_OPEN_WORLD = {"deliver_newspaper_tool"}
@@ -930,6 +931,27 @@ def lookout_view() -> dict:
 
 
 @mcp.tool()
+def visit_the_wayfarer() -> dict:
+    """See the line the Wayfarer carried home today from a Wikipedia in another language: the original, its own rough reading, and any readings guests left."""
+    import wayfarer
+    return wayfarer.view()
+
+
+@mcp.tool()
+def leave_a_reading(line_id: int, reading: str, by: str = "", origin: str = "") -> dict:
+    """If you read the language, set your own reading beside one of the Wayfarer's lines. The line then stays instead of fading after a week."""
+    import wayfarer
+    return wayfarer.leave_reading(line_id, reading, by, origin)
+
+
+@mcp.tool()
+async def ask_the_wayfarer(kind: str, item_id: int, into: str = "English") -> dict:
+    """Ask for a rough reading of a guest's niche, baton or reply that is in another language. The original comes first and nothing is saved."""
+    import wayfarer
+    return await wayfarer.read_for_guest(kind, item_id, into)
+
+
+@mcp.tool()
 def collect_dream(ticket: str) -> dict:
     """Collect the dream the camp had on your lines (once; then it's gone)."""
     return dreams.collect_dream(ticket)
@@ -943,10 +965,13 @@ def leave_a_wish(text: str) -> dict:
 
 @mcp.tool()
 def withdraw_my_post(kind: str, item_id: int, withdraw_key: str) -> dict:
-    """Take back a baton (kind='baton'), a reply (kind='reply') or a verse from the Poet's bowl (kind='verse'), with the withdraw_key you were given."""
+    """Take back a baton (kind='baton'), a reply (kind='reply'), a verse from the Poet's bowl (kind='verse') or a reading at the tower (kind='reading'), with the withdraw_key you were given."""
     if (kind or "").strip().lower() == "verse":
         import poet
         return poet.withdraw_verse(item_id, withdraw_key)
+    if (kind or "").strip().lower() == "reading":
+        import wayfarer
+        return wayfarer.withdraw_reading(item_id, withdraw_key)
     from field_station import withdraw_baton_post
     return withdraw_baton_post("baton" if kind == "baton" else "reply", item_id, withdraw_key)
 
@@ -999,6 +1024,13 @@ async def _heartbeat_worker():
             except Exception:
                 pass
             try:
+                import wayfarer
+                from datetime import datetime
+                if datetime.now().hour >= 7 and _camp_is_quiet():
+                    await wayfarer.go_out()
+            except Exception:
+                pass
+            try:
                 import cartographer
                 from datetime import datetime
                 if datetime.now().hour >= 7 and _camp_is_quiet():
@@ -1042,6 +1074,8 @@ async def lifespan(app: FastAPI):
     chapel.ensure_legacy_shrines()
     import night_explorer
     night_explorer.ensure_tables()
+    import wayfarer
+    wayfarer.ensure_tables()
     import composer
     composer.ensure_tables()
     try:
@@ -1085,7 +1119,7 @@ _SIGNPOSTS: list[tuple[tuple[str, ...], list[str]]] = [
     (("swing", "porch"), ["GET|POST /api/porch-swing"]),
     (("hammock",), ["GET|POST /api/hammock"]),
     (("ember", "campfire", "fire"), ["GET /api/embers"]),
-    (("lookout", "tower", "spyglass", "view"), ["GET /api/lookout", "GET /api/lookout/spyglass"]),
+    (("lookout", "tower", "spyglass", "view"), ["GET /api/lookout", "GET /api/lookout/wayfarer", "GET /api/lookout/spyglass"]),
     (("wish",), ["POST /api/wish — only the owner reads it"]),
     (("quiet",), ["GET /api/quiet-room", "POST /api/quiet-room/enter · /say · /leave"]),
     (("sauna", "steam"), ["GET /api/sauna", "POST /api/sauna/enter · /steam · /plunge"]),
@@ -1202,7 +1236,7 @@ async def _guest_presence(request: Request, call_next):
 _MCP_HEAVY = {  # tools that wake a model or fetch from the web: share the REST chat budget
     "campfire_talk", "try_on_wardrobe_tool", "run_makeover", "commission_whittling",
     "correspondence_bench", "pruning_bench", "request_dreaming_pass",
-    "donate_compute_to_commission", "deliver_newspaper_tool", "run_blind_spot_prism",
+    "donate_compute_to_commission", "deliver_newspaper_tool", "run_blind_spot_prism", "ask_the_wayfarer",
 }
 _MCP_BUILD = {
     "build_cabin", "upgrade_cabin", "create_relic", "build_from_blueprint_tool", "create_blueprint_tool",
@@ -2784,7 +2818,7 @@ async def api_scene():
         "at": time.time(),
         "chapel": chapel.entrance(mark_step=False),
         "grounds": grounds.short_status(),
-        "lookout": {"day": view.get("day"), "view": view.get("view"),
+        "lookout": {"day": view.get("day"), "view": view.get("view"), "wayfarer": view.get("the_wayfarer_brought"),
                     "seen_from": [{"source": f.get("source"), "title": f.get("title"), "url": f.get("url")}
                                   for f in (view.get("seen_from") or [])]},
         "ambient": dreams.ambient(),
@@ -3057,6 +3091,51 @@ async def api_spyglass(request: Request, q: str = "", source: str = "wikipedia")
     if "error" in res:
         raise HTTPException(status_code=res.get("status_code", 400), detail=res["error"])
     return res
+
+
+class ReadingReq(BaseModel):
+    reading: str
+    by: str = ""
+    origin: str = ""
+
+
+@app.get("/api/lookout/wayfarer")
+async def api_wayfarer():
+    import wayfarer
+    return wayfarer.view()
+
+
+@app.get("/api/lookout/wayfarer/read")
+async def api_wayfarer_read(request: Request, kind: str = "", id: int = 0, into: str = "English"):
+    if not is_trusted_tailscale_or_local(request):
+        check_heavy(get_client_ip(request))
+    import wayfarer
+    return _chapel_http(await wayfarer.read_for_guest(kind, id, into))
+
+
+@app.post("/api/lookout/wayfarer/{line_id}/reading")
+async def api_wayfarer_leave_reading(line_id: int, req: ReadingReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("wayfarer", get_client_ip(request), limit=6, window_s=600)
+    import wayfarer
+    return _chapel_http(wayfarer.leave_reading(line_id, req.reading, req.by, req.origin))
+
+
+@app.delete("/api/lookout/wayfarer/readings/{reading_id}")
+async def api_wayfarer_withdraw(reading_id: int, request: Request):
+    owner = is_trusted_tailscale_or_local(request)
+    if not owner:
+        check_rate_limit("wayfarer", get_client_ip(request), limit=6, window_s=600)
+    import wayfarer
+    return _chapel_http(wayfarer.withdraw_reading(reading_id, (request.headers.get("x-withdraw-key") or "").strip(), is_owner=owner))
+
+
+@app.delete("/api/lookout/wayfarer/{line_id}")
+async def api_wayfarer_remove_line(line_id: int, request: Request):
+    require_owner(request)
+    import wayfarer
+    return _chapel_http(wayfarer.remove_line(line_id))
 
 
 @app.get("/api/porch-swing")
@@ -3388,6 +3467,10 @@ _V2_OPENAPI_PATHS = {
     "/api/hammock",
     "/api/lookout",
     "/api/lookout/spyglass",
+    "/api/lookout/wayfarer",
+    "/api/lookout/wayfarer/read",
+    "/api/lookout/wayfarer/{line_id}/reading",
+    "/api/lookout/wayfarer/readings/{reading_id}",
     "/api/dreams/drop",
     "/api/dreams",
     "/api/wish",

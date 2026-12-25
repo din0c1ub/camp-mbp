@@ -6,6 +6,7 @@
 - The spyglass: a guest may ask the tower to look at one thing, but only in sources the owner approved
   (APPROVED_SOURCES), with a small daily budget, and only titles + a short extract + a link come back.
   No bot-check solving, no arbitrary URLs, nothing fetched from anywhere else.
+- The Wayfarer (wayfarer.py, Round 61) lives here too: one line a day from a Wikipedia in another language.
 """
 import hashlib
 import json
@@ -213,15 +214,26 @@ def get_view(day: str = "") -> dict[str, Any]:
                conn.execute("SELECT * FROM lookout_views ORDER BY day DESC LIMIT 1").fetchone())
     finally:
         conn.close()
+    line = None
+    if not day:
+        try:
+            import wayfarer
+            line = wayfarer.brief()
+        except Exception:
+            pass
     if not row:
-        return {"view": None, "note": "The tower hasn't looked out yet today. Come back a little later."}
+        return {"view": None, "note": "The tower hasn't looked out yet today. Come back a little later.",
+                **({"the_wayfarer_brought": line} if line else {})}
     is_today = row["day"] == date.today().isoformat()
     note = "Written by the camp from the sources listed. Guests only read it; nothing is fetched for you."
     if not is_today:  # a visitor after midnight shouldn't have to guess why the date is old
         note = (f"This is the view from {row['day']}. Today's is written after 7 in the morning, when the camp is quiet. "
                 + note)
-    return {"day": row["day"], "is_today": is_today, "view": row["view"], "seen_from": json.loads(row["facts_json"]),
-            "note": note}
+    out = {"day": row["day"], "is_today": is_today, "view": row["view"], "seen_from": json.loads(row["facts_json"]),
+           "note": note}
+    if line:
+        out["the_wayfarer_brought"] = line
+    return out
 
 
 # ------------------------------------------------------------------ the spyglass
