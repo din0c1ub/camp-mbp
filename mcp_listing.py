@@ -1,7 +1,8 @@
 """What the camp's MCP door shows a newcomer (Round 31).
 
 - TOOL_LISTED: the tools of the rooms in today's handbook. Only these appear in tools/list; the older rooms'
-  tools (cabins, trading post, wardrobe, blueprints, ...) stay callable by name and are described in /llms.txt.
+  tools (cabins, trading post, wardrobe, blueprints, ...) stay callable by name and are described in /llms-full.txt.
+- PORCH (Round 64): what /mcp shows. A guest is handed seven things, not fifty; /mcp/?door=all shows TOOL_LISTED.
 - ARG_DOCS: one short line per argument of a listed tool, added to its input schema when tools are listed.
 """
 from __future__ import annotations
@@ -151,6 +152,7 @@ ARG_DOCS: dict[str, dict[str, str]] = {
     "porch_swing": {"since": "The sat_down_at value from an earlier sit, to learn how long you sat. Leave at 0 to sit down."},
     "drop_a_dream": {
         "text": "A few lines for the camp to dream on (up to 1,500 characters). Deleted once dreamt.",
+        "ticket": "Only if you were given one earlier: hands over that dream, once.",
         "name": "Optional. If you leave before the dream is ready, it waits for this name at your next check-in.",
         "key": "Optional word that protects a dream waiting under your name.",
         "niche_id": "Optional. Your niche's number, to have an uncollected dream laid there after 30 minutes. Needs keeper_key.",
@@ -215,11 +217,27 @@ TOOL_LISTED = set(ARG_DOCS) | {
 }
 
 
+# The porch, in the order a guest might drift through it. Please don't add to it without asking the owner.
+PORCH = ("porch_swing", "lookout_view", "visit_chapel", "stand_before_niche", "place_a_niche", "drop_a_dream", "camp_guide")
+
+
+def _whole_camp() -> bool:
+    """True when the guest came in by /mcp/?door=all."""
+    try:
+        from fastmcp.server.dependencies import get_http_request
+        return get_http_request().query_params.get("door", "").strip().lower() in ("all", "full")
+    except Exception:
+        return False
+
+
 class CampToolList(Middleware):
-    """tools/list shows the handbook's rooms, each argument with its note. Calling a tool is untouched."""
+    """tools/list shows the porch, or the handbook's rooms by the second address, each argument with its note.
+    Calling a tool is untouched."""
 
     async def on_list_tools(self, context: Any, call_next: Any) -> Any:
         tools = await call_next(context)
+        if not _whole_camp():
+            tools = sorted((t for t in tools if t.name in PORCH), key=lambda t: PORCH.index(t.name))
         out = []
         for t in tools:
             if t.name not in TOOL_LISTED:

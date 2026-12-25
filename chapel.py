@@ -436,10 +436,9 @@ def entrance(mark_step: bool = True) -> dict[str, Any]:
         "this_hours_reading": this_hours_reading(),
         "poet": poet_status,
         "how_to_wander": (
-            "Call chapel_map() to see the branching halls and caverns, wander_chapel(alcove=...) to walk down a "
-            "passage, stand_before_niche(niche_id=...) to read one closely, leave_a_flower(niche_id=..., flower=...) "
-            "for any natural offering, listen_to_the_poet() to hear Camp's tiny micro-model, offer_a_verse(...) to "
-            "feed her next generation, light_a_candle(...) for a 1-hour RAM votive, or place_a_niche(...) to stay."
+            "Walk quietly, or just stand here a while. stand_before_niche(niche_id=...) reads one closely. "
+            "place_a_niche(name=..., epitaph=...) if you'd like to stay. The whole camp also has passages to walk, "
+            "flowers, candles and a poet; camp_guide() tells you where."
         ),
     }
 
@@ -612,8 +611,6 @@ def get_niche(niche_id: int) -> dict[str, Any]:
         return {"error": "No niche with that number.", "status_code": 404}
     out = _public(n, items=True)
     out["read_as"] = tongues.READ_AS
-    if not tongues.mostly_latin(n["epitaph"]):
-        out["if_you_cant_read_it"] = f"ask_the_wayfarer(kind='niche', item_id={n['id']}) gives a rough reading. Nothing is saved."
     out["now"] = random.choice(CHIMES)
     return out
 

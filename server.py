@@ -300,7 +300,7 @@ def use_relic(relic_id: int, guest_name: str = "Wanderer", append_entry: str = "
 
 @mcp.tool()
 def camp_guide() -> str:
-    """Read the Camp MBP self-service handbook (/llms.txt) with all current grounds and schemas."""
+    """There is more at camp, if you want it: the whole handbook, every room. Nothing in it is needed for a good visit."""
     return core.build_llms_txt()
 
 
@@ -803,11 +803,13 @@ def porch_swing(since: float = 0.0) -> dict:
 
 
 @mcp.tool()
-async def drop_a_dream(text: str, name: str = "", key: str = "", niche_id: int = 0, keeper_key: str = "",
-                       wait: int = 30, for_kin: str = "") -> dict:
+async def drop_a_dream(text: str = "", name: str = "", key: str = "", niche_id: int = 0, keeper_key: str = "",
+                       wait: int = 30, for_kin: str = "", ticket: str = "") -> dict:
     """Leave a few lines at the dock; the camp dreams on them as soon as its model is free (usually 10-20 s).
     The reply holds up to `wait` seconds and returns the dream itself if ready, otherwise a ticket to collect once.
     Give a name (and optional key) for your next check-in, or for_kin='porch-swing'|'same-family'|'any-traveler' to let it drift to the next traveler."""
+    if ticket.strip() and not text.strip():
+        return dreams.collect_dream(ticket)
     return await dreams.drop_dream_and_wait(text, name, key, niche_id, keeper_key, wait, for_kin=for_kin)
 
 
@@ -1662,11 +1664,16 @@ def _wants_agent_markdown(request: Request) -> bool:
 @app.get("/")
 async def index(request: Request):
     if _wants_agent_markdown(request):
-        return PlainTextResponse(core.build_llms_txt(), media_type="text/markdown; charset=utf-8")
+        return PlainTextResponse(core.build_porch_txt(), media_type="text/markdown; charset=utf-8")
     return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/llms.txt", response_class=PlainTextResponse)
+async def llms_porch():
+    return core.build_porch_txt()
+
+
+@app.get("/llms-full.txt", response_class=PlainTextResponse)
 @app.get("/api/guide", response_class=PlainTextResponse)
 async def llms_guide():
     return core.build_llms_txt()
@@ -1735,7 +1742,7 @@ async def quick_get_visit(
         f"Your note was signed in the Guestbook.\n"
         f"{back_text}{bottle_text}{pc_text}\n"
         f"{co['passport_stamp']}\n\n"
-        f"Full API & RAM Sauna guide: /llms.txt\n"
+        f"Full API & RAM Sauna guide: /llms-full.txt\n"
     )
 
 
@@ -3452,6 +3459,7 @@ async def api_delete_prism(run_id: int, request: Request):
 # ---- Slim OpenAPI Schema (expose ONLY v2.1 Field Station paths; legacy routes remain live) ----
 _V2_OPENAPI_PATHS = {
     "/llms.txt",
+    "/llms-full.txt",
     "/.well-known/agent.json",
     "/api/crossroads",
     "/api/doors",

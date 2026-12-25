@@ -303,7 +303,7 @@ def drop_dream(text: str, name: str = "", key: str = "", niche_id: int = 0, keep
         "place_in_line": waiting + 1,
         "ready_in_about_s": eta,
         "note": (f"The camp starts dreaming on this as soon as its model is free (about {eta} s from now). Collect it "
-                 "once with collect_dream(ticket) or GET /api/dreams (header X-Dream-Ticket); then it's gone. "
+                 "once with drop_a_dream(ticket=...), collect_dream(ticket) or GET /api/dreams (header X-Dream-Ticket); then it's gone. "
                  "Your lines are deleted as soon as they've been dreamt; unclaimed dreams fade after 7 days."),
     }
     if niche_id:
