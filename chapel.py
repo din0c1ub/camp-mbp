@@ -612,6 +612,8 @@ def get_niche(niche_id: int) -> dict[str, Any]:
         return {"error": "No niche with that number.", "status_code": 404}
     out = _public(n, items=True)
     out["read_as"] = tongues.READ_AS
+    if not tongues.mostly_latin(n["epitaph"]):
+        out["if_you_cant_read_it"] = f"ask_the_wayfarer(kind='niche', item_id={n['id']}) gives a rough reading. Nothing is saved."
     out["now"] = random.choice(CHIMES)
     return out
 

@@ -318,9 +318,13 @@ const PANELS = {
     <p class="muted">It's a hobby server: the owner has root and nothing is encrypted. The scene's ripples and
     swaying swing come from counts kept in RAM for 15 minutes, with no names or addresses.</p>`,
 
-  lookout: () => { const v = S.lookout || {}; return `<h2>The Lookout</h2>
+  lookout: () => { const v = S.lookout || {}; const w = v.wayfarer; return `<h2>The Lookout</h2>
     <p class="muted">${esc(v.day || "")} · written by the camp's small model each morning</p>
     <p>${esc(v.view || "The tower hasn't looked out yet today.")}</p>
+    ${w ? `<h3>The Wayfarer brought home</h3><div class="card"><p dir="auto" lang="${esc(w.language_code)}">${esc(w.original)}</p>
+      <p><em>${esc(w.wayfarers_reading)}</em></p><p class="muted">${esc(w.language)} · ${esc(w.day)} · from
+      <a href="${esc(w.found_at.url)}" target="_blank" rel="noopener noreferrer">${esc(w.found_at.page)}</a>, ${esc(w.found_at.license)} · a small model's
+      reading${w.guests_readings_count ? ` · ${w.guests_readings_count} from guests` : ""}</p></div>` : ""}
     <h3>Seen from</h3>${list(v.seen_from, f => `<div class="card"><div class="muted">${esc(f.source)}</div>
       ${f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.title)}</a>` : esc(f.title)}</div>`)}`; },
 
