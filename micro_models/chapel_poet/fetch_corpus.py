@@ -133,6 +133,14 @@ def extract_blocks(text: str, is_prose: bool = False) -> list[str]:
     return blocks
 
 
+def strip_line_numbers(block: str) -> str:
+    """The Shelley edition prints line numbers as "_90" at line ends, and its editor's notes as "_219 Conduct edition
+    1816…". The Poet learned both (Round 57), so numbers are removed and note blocks dropped."""
+    if re.search(r"^_\d{1,4}\b", block, re.M) or re.match(r"\s*(?:Editor's )?Notes?:", block, re.I):
+        return ""
+    return re.sub(r"[ \t]*_\d{1,4}\b", "", block).strip("\n")
+
+
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     all_blocks: list[str] = []
@@ -163,6 +171,7 @@ def main() -> int:
         except Exception as e:
             print(f"[WARN] {book_id:5d} {label}: {e}")
 
+    all_blocks = [c for c in (strip_line_numbers(b) for b in all_blocks) if c]
     out_path = OUT_DIR / "public_domain.txt"
     out_text = "\n\n<|poem|>\n".join(all_blocks) + "\n"
     out_path.write_text(out_text, encoding="utf-8")

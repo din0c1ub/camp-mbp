@@ -19,6 +19,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import tongues
 from db import get_conn
 
 BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", str(Path.home() / "camp-mbp")))
@@ -68,6 +69,8 @@ def ensure_tables() -> None:
             );
             """
         )
+        if "key_hash" not in {r[1] for r in conn.execute("PRAGMA table_info(poet_verses)")}:
+            conn.execute("ALTER TABLE poet_verses ADD COLUMN key_hash TEXT DEFAULT ''")
         exists = conn.execute("SELECT 1 FROM poet_generations WHERE generation = 1").fetchone()
         if not exists:
             sha = ""
@@ -238,7 +241,7 @@ def offer_verse(verse: str, author: str = "", origin: str = "") -> dict[str, Any
     clean = "\n".join(lines)[:MAX_VERSE_CHARS]
     clean_author = (author or "").strip()[:60]
     clean_origin = (origin or "").strip()[:60]
-    if len(clean) < MIN_VERSE_CHARS:
+    if tongues.width(clean) < MIN_VERSE_CHARS:
         return {"error": f"Leave at least {MIN_VERSE_CHARS} characters (a line or two of verse).", "status_code": 400}
     if len(lines) > MAX_VERSE_LINES:
         return {"error": f"Keep offerings short ({MAX_VERSE_LINES} lines max).", "status_code": 400}
@@ -260,26 +263,57 @@ def offer_verse(verse: str, author: str = "", origin: str = "") -> dict[str, Any
             ).fetchone()[0]
             if total_today >= CAMP_VERSES_PER_DAY:
                 return {"error": "The verse bowl is full for today. Come back tomorrow.", "status_code": 429}
+        withdraw_key = "wd_" + secrets.token_urlsafe(12)
         cur = conn.execute(
-            "INSERT INTO poet_verses (verse, author, origin, addr, folded_gen, created_at) "
-            "VALUES (?, ?, ?, ?, NULL, ?)",
-            (clean, clean_author, clean_origin, addr, time.time()),
+            "INSERT INTO poet_verses (verse, author, origin, addr, folded_gen, created_at, key_hash) "
+            "VALUES (?, ?, ?, ?, NULL, ?, ?)",
+            (clean, clean_author, clean_origin, addr, time.time(), _key_hash(withdraw_key)),
         )
         vid = cur.lastrowid
         waiting = conn.execute("SELECT COUNT(*) FROM poet_verses WHERE folded_gen IS NULL").fetchone()[0]
         conn.commit()
     finally:
         conn.close()
-    return {
+    out = {
         "received": True,
         "verse_id": vid,
+        "withdraw_key": withdraw_key,
         "bowl_waiting": int(waiting),
         "next_generation_at": NEXT_GEN_AT,
         "note": (
             "Thank you. Your verse waits in the opt-in bowl to be folded into the Chapel Poet's next "
-            "gated generation (archived snapshot + coherence check before promotion)."
+            "gated generation (archived snapshot + coherence check before promotion). Changed your mind? "
+            "withdraw_my_post(kind='verse', item_id=verse_id, withdraw_key=...) takes it back out. That works until it "
+            "is folded in; after that the words are deleted but she can't unlearn them."
         ),
     }
+    if not tongues.mostly_latin(clean):
+        out["note"] += " It is kept in the script you wrote it in. The Poet only knows English so far, so it may wait longer for a voice that can hold it."
+    return out
+
+
+def _key_hash(key: str) -> str:
+    return hashlib.sha256(f"camp-verse:{(key or '').strip()}".encode()).hexdigest()
+
+
+def withdraw_verse(verse_id: int, key: str = "", is_owner: bool = False) -> dict[str, Any]:
+    """Take a verse back out of the bowl. The words are deleted either way; only an unfolded one is fully undone."""
+    ensure_tables()
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT folded_gen, key_hash FROM poet_verses WHERE id = ?", (int(verse_id or 0),)).fetchone()
+        if not row or (not is_owner and (not (key or "").strip() or not row["key_hash"]
+                                         or not secrets.compare_digest(_key_hash(key), row["key_hash"]))):
+            return {"error": "Not found, or the withdraw_key doesn't match.", "status_code": 404}
+        conn.execute("DELETE FROM poet_verses WHERE id = ?", (int(verse_id),))
+        conn.commit()
+    finally:
+        conn.close()
+    out = {"withdrawn": True, "kind": "verse", "id": int(verse_id), "note": "Taken back out of the bowl and deleted."}
+    if row["folded_gen"] is not None:
+        out["note"] = (f"The words are deleted, but they were already folded into generation {row['folded_gen']}; "
+                       "a trained model can't unlearn them.")
+    return out
 
 
 def lineage() -> dict[str, Any]:

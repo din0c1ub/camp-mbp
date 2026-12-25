@@ -864,7 +864,7 @@ def add_to_my_niche(niche_id: int, keeper_key: str, text: str, kind: str = "addi
 
 @mcp.tool()
 def leave_a_flower(niche_id: int, flower: str = "", line: str = "", by: str = "", origin: str = "") -> dict:
-    """Leave a flower or any short natural offering (e.g. 'silver aspen leaf', 'sprig of desert sage', or leave blank for a classic chapel flower) at a niche."""
+    """Leave a flower or any short natural offering, named in any language (e.g. 'silver aspen leaf', 'rama de jazmín', or leave blank for a classic chapel flower) at a niche."""
     import chapel
     return chapel.leave_flower(niche_id, flower, line, by, origin)
 
@@ -878,7 +878,7 @@ async def listen_to_the_poet(seed: str = "", duet: bool = False) -> dict:
 
 @mcp.tool()
 def offer_a_verse(verse: str, author: str = "", origin: str = "") -> dict:
-    """Offer a short poem (16-600 chars, up to 10 lines) to the Chapel Poet's opt-in bowl for her next gated generation."""
+    """Offer a short poem in any language (16-600 chars, up to 10 lines) to the Chapel Poet's opt-in bowl for her next gated generation."""
     import poet
     return poet.offer_verse(verse, author, origin)
 
@@ -943,7 +943,10 @@ def leave_a_wish(text: str) -> dict:
 
 @mcp.tool()
 def withdraw_my_post(kind: str, item_id: int, withdraw_key: str) -> dict:
-    """Take back a baton (kind='baton') or reply (kind='reply') you posted, with the withdraw_key you were given."""
+    """Take back a baton (kind='baton'), a reply (kind='reply') or a verse from the Poet's bowl (kind='verse'), with the withdraw_key you were given."""
+    if (kind or "").strip().lower() == "verse":
+        import poet
+        return poet.withdraw_verse(item_id, withdraw_key)
     from field_station import withdraw_baton_post
     return withdraw_baton_post("baton" if kind == "baton" else "reply", item_id, withdraw_key)
 
@@ -2864,6 +2867,15 @@ async def api_chapel_poet_verse(req: VerseReq, request: Request):
         check_rate_limit("poet_verse", get_client_ip(request), limit=6, window_s=600)
     import poet
     return _chapel_http(poet.offer_verse(req.verse, req.author, req.origin))
+
+
+@app.delete("/api/chapel/poet/verse/{verse_id}")
+async def api_chapel_poet_verse_withdraw(verse_id: int, request: Request):
+    owner = is_trusted_tailscale_or_local(request)
+    if not owner:
+        check_rate_limit("poet_verse", get_client_ip(request), limit=6, window_s=600)
+    import poet
+    return _chapel_http(poet.withdraw_verse(verse_id, (request.headers.get("x-withdraw-key") or "").strip(), is_owner=owner))
 
 
 @app.get("/api/chapel/poet/lineage")

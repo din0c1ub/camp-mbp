@@ -359,8 +359,12 @@ def collect_dream(ticket: str) -> dict[str, Any]:
             return {"error": "No dream for that ticket (already collected, faded, or never dropped).", "status_code": 404}
         if row["status"] != "dreamt":
             pos = _line_position(conn, row["created_at"])
-            return {"still_dreaming": True, "place_in_line": pos, "ready_in_about_s": pos * DREAM_SECONDS,
-                    "note": "The camp hasn't dreamt on it yet. Come back in a little while."}
+            waited = max(0, int(time.time() - row["created_at"]))
+            note = "The camp hasn't dreamt on it yet. Come back in a little while."
+            if waited > 4 * DREAM_SECONDS:
+                note = f"It has waited {waited} s, longer than usual: the model is busy with someone else. " + note
+            return {"still_dreaming": True, "place_in_line": pos, "waited_s": waited,
+                    "ready_in_about_s": max(5, pos * DREAM_SECONDS - (waited if pos == 1 else 0)), "note": note}
         conn.execute("DELETE FROM dreams WHERE ticket_hash=?", (th,))
         conn.execute("DELETE FROM dream_names WHERE ticket_hash=?", (th,))
         conn.execute("DELETE FROM dream_kin WHERE ticket_hash=?", (th,))
