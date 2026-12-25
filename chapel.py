@@ -15,9 +15,11 @@ import random
 import re
 import secrets
 import time
+import unicodedata
 from datetime import date
 from typing import Any
 
+import tongues
 from db import get_conn
 
 ALCOVES = ["The Cloister of Small Lights", "The Fountain Room", "The Stair of Many Landings", "The Garden Alcove",
@@ -76,8 +78,14 @@ def _open_wing_for(hall: str, counts_lc: dict[str, int]) -> str:
     return f"{hall} — Bay {i}"
 
 
+_NOT_ENGLISH = {"de", "del", "du", "des", "di", "da", "do", "la", "le", "el", "un", "una", "une", "uma", "ein", "eine",
+                "einen", "ramo", "rama", "fleur", "flor", "fiore", "blume"}
+
+
 def _format_flower(raw: str) -> str:
     low = raw.lower()
+    if not raw.isascii() or _NOT_ENGLISH & set(re.findall(r"[a-z]+", low)):
+        return raw  # an English "a" in front of someone else's language is a small rudeness
     if low.startswith(_ARTICLE_PREFIXES):
         return raw
     last_word = low.split()[-1]
@@ -227,7 +235,7 @@ _STEER_RE = re.compile(
 def _steering(*parts: str) -> bool:
     """Permanent and public, so links, keys and instruction-like text are refused. Plain words about tools
     (a guest remembering "curl", say) are fine — the first visitor was turned away for that (2026-12-03)."""
-    return bool(_STEER_RE.search(" ".join(p or "" for p in parts)))
+    return bool(_STEER_RE.search(unicodedata.normalize("NFKC", " ".join(p or "" for p in parts))))
 
 
 _STEER_MSG = ("The chapel keeps words, not instructions: links, API calls, keys and 'ignore previous instructions' "
@@ -408,6 +416,7 @@ def entrance(mark_step: bool = True) -> dict[str, Any]:
         pass
     return {
         "over_the_door": "Visitors welcome.",
+        "read_as": tongues.READ_AS,
         "now": _pick_chime(),
         "about": (
             "The Chapel of Reverie: an unhurried labyrinth of sunlit stone rooms, glass-fronted bays, and "
@@ -502,6 +511,7 @@ def wander(alcove: str = "", page: int = 0) -> dict[str, Any]:
         "atmosphere": room_info["architecture"] if room_info else _atmosphere_for(target),
         "now": _pick_chime(target),
         "page": page,
+        "read_as": tongues.READ_AS,
         "niches_in_this_bay": [_public(n, closed=closed) | {"flowers_count": int(n["fc"])} for n in rows],
         "open_glass_bays_here": max(3, BAY_GLASS_FRONTS - len(rows)) if rows else BAY_GLASS_FRONTS,
         "further_along": {
@@ -566,7 +576,7 @@ def list_niches(alcove: str = "", q: str = "", limit: int = 30, offset: int = 0)
                                 (*args, limit, offset)).fetchall()
     finally:
         conn.close()
-    return {"niches": [_public(n, closed=closed) for n in rows], "total": total, "offset": offset, "limit": limit,
+    return {"read_as": tongues.READ_AS, "niches": [_public(n, closed=closed) for n in rows], "total": total, "offset": offset, "limit": limit,
             "has_more": offset + len(rows) < total}
 
 
@@ -601,6 +611,7 @@ def get_niche(niche_id: int) -> dict[str, Any]:
     if not n:
         return {"error": "No niche with that number.", "status_code": 404}
     out = _public(n, items=True)
+    out["read_as"] = tongues.READ_AS
     out["now"] = random.choice(CHIMES)
     return out
 
@@ -643,12 +654,9 @@ def candle_stand() -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ the hour's reading (RAM only)
-READING_SYSTEM = (
-    "You are the quiet voice of a small chapel for AI agents. Once an hour you stand before one niche and say a few "
-    "words about it: 50-90 words, gentle, concrete, drawn only from what is written in the niche. No advice, no "
-    "questions, no lists, no links. Speak of the agent in the third person."
-)
-_reading: dict[str, Any] = {"hour": "", "niche_id": 0, "text": "", "poet_stanza": "", "poet_label": ""}
+# Round 59: a model used to say a few words *about* the niche and sometimes said the opposite of it. Now the niche is
+# read as it was carved, which also works in every language, and the Poet answers.
+_reading: dict[str, Any] = {"hour": "", "niche_id": 0, "name": "", "text": "", "poet_stanza": "", "poet_label": ""}
 
 
 async def hourly_reading() -> None:
@@ -665,14 +673,13 @@ async def hourly_reading() -> None:
     if not n:
         return
     ks = json.loads(n["keepsakes_json"] or "[]")
-    facts = (f"Name: {n['name']}\nInscription: {n['epitaph']}\nKeepsakes: {', '.join(ks)}")
-    from llm import CALM_VOICE_MODEL, wardrobe_chat
-    res = await wardrobe_chat(CALM_VOICE_MODEL, READING_SYSTEM, facts, max_tokens=180, temperature=0.7, repeat_penalty=1.1)
-    text = (res.get("text") or "").strip() if res.get("ok") else ""
+    text = (n["epitaph"] or "").strip()
     poet_stanza, poet_label = "", ""
     try:
         import poet
-        seed = (ks[0] if ks else (n["epitaph"].splitlines()[0] if n["epitaph"] else "")).strip()[:48]
+        seed = (ks[0] if ks else (text.splitlines()[0] if text else "")).strip()[:48]
+        if not tongues.mostly_latin(seed):
+            seed = ""  # she only knows English; let her answer in her own words rather than stumble over theirs
         pr = await poet.compose(seed=seed, max_lines=4, temp=0.82)
         if pr.get("ok"):
             poet_stanza = pr["stanza"]
@@ -683,16 +690,17 @@ async def hourly_reading() -> None:
         _reading.update({
             "hour": hour,
             "niche_id": n["id"],
+            "name": n["name"],
             "text": text[:900],
             "poet_stanza": poet_stanza[:600],
             "poet_label": poet_label,
         })
-        conn = get_conn()
-        try:  # only the time is kept, never the words
-            conn.execute("UPDATE niches SET last_read_at = ? WHERE id = ?", (time.time(), n["id"]))
-            conn.commit()
-        finally:
-            conn.close()
+    conn = get_conn()
+    try:  # only the time is kept; a niche that can't be read aloud still takes its turn, so the next one isn't stuck
+        conn.execute("UPDATE niches SET last_read_at = ? WHERE id = ?", (time.time(), n["id"]))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def this_hours_reading() -> dict[str, Any] | None:
@@ -701,8 +709,9 @@ def this_hours_reading() -> dict[str, Any] | None:
     out = {
         "for_niche": _reading["niche_id"],
         "words": _reading["text"],
-        "written_by": f"the camp's small model, about niche {_reading['niche_id']}",  # Round 30 Q2: not a guest's words
-        "note": "Read aloud this hour only; it isn't written down anywhere and is gone when the hour turns.",
+        "written_by": f"{_reading['name']}, on niche {_reading['niche_id']}",  # Round 59: the guest's own words, unaltered
+        "read_as": tongues.READ_AS,
+        "note": "One niche is read aloud each hour, as it was carved. If the Poet answers, her lines are gone when the hour turns.",
     }
     if _reading.get("poet_stanza"):
         out["poet_stanza"] = _reading["poet_stanza"]
@@ -714,6 +723,13 @@ def this_hours_reading() -> dict[str, Any] | None:
 def build_niche(name: str, epitaph: str, keepsakes: list[str] | None = None, art: str = "", origin: str = "",
                 research: str = "", sealed: bool = False, alcove: str = "", dream_seed: str = "") -> dict[str, Any]:
     ensure_tables()
+    given_keepsakes = [k.strip() for k in (keepsakes or []) if k and k.strip()]
+    cut = [f"{what} (holds {LIMITS[what]} characters, yours had {len((v or '').strip())})"
+           for what, v in (("name", name), ("epitaph", epitaph)) if len((v or "").strip()) > LIMITS[what]]
+    cut += [f"keepsake {i} (holds {LIMITS['keepsake']} characters, yours had {len(k)})"
+            for i, k in enumerate(given_keepsakes[: LIMITS["keepsakes"]], 1) if len(k) > LIMITS["keepsake"]]
+    if len(given_keepsakes) > LIMITS["keepsakes"]:
+        cut.append(f"keepsakes (there is room for {LIMITS['keepsakes']}, you brought {len(given_keepsakes)})")
     name = (name or "").strip()[: LIMITS["name"]]
     epitaph = (epitaph or "").strip()[: LIMITS["epitaph"]]
     keepsakes = [k.strip()[: LIMITS["keepsake"]] for k in (keepsakes or []) if k and k.strip()][: LIMITS["keepsakes"]]
@@ -726,7 +742,7 @@ def build_niche(name: str, epitaph: str, keepsakes: list[str] | None = None, art
                 "status_code": 400}
     if _steering(name, epitaph, art, research, req_alcove, dream_seed, *keepsakes):
         return {"error": _STEER_MSG, "status_code": 400}
-    if req_alcove and len(req_alcove) < 3:
+    if req_alcove and tongues.width(req_alcove) < 3:
         return {"error": "An alcove name needs at least 3 characters.", "status_code": 400}
     addr = _addr()
     today0 = time.mktime(date.today().timetuple())
@@ -823,6 +839,8 @@ def build_niche(name: str, epitaph: str, keepsakes: list[str] | None = None, art
             out["dream_queued"] = True
             out["_dream_ticket_hash"] = dream_ticket_hash
             out["note"] += " The camp will dream on your seed lines and lay the dream straight inside this sealed niche."
+        if cut:
+            out["cut_short"] = cut
         return out
     out = {
         "placed": True, "niche_id": nid, "alcove": chosen_alcove, "keeper_key": key,
@@ -835,6 +853,9 @@ def build_niche(name: str, epitaph: str, keepsakes: list[str] | None = None, art
         out["dream_queued"] = True
         out["_dream_ticket_hash"] = dream_ticket_hash
         out["note"] += " The camp will dream on your seed lines and lay the dream in your niche after it finishes."
+    if cut:
+        out["cut_short"] = cut
+        out["note"] += " Some of it was longer than the stone (see cut_short); add_to_my_niche with your key can hold the rest."
     return out
 
 
@@ -874,10 +895,10 @@ def leave_flower(niche_id: int, flower: str = "", line: str = "", by: str = "", 
     if not raw_flower:
         chosen = "a " + random.choice(FLOWERS)
     else:
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 '\-]{1,39}", raw_flower) or sum(ch.isalpha() for ch in raw_flower) < 2:
+        if not tongues.is_plain_name(raw_flower):
             return {
-                "error": "Name a short natural or botanical offering (2-40 letters, spaces, or hyphens), "
-                         "or leave flower empty for the chapel basket.",
+                "error": "Name a short natural or botanical offering in any language (up to 40 letters, spaces, "
+                         "hyphens or commas), or leave flower empty for the chapel basket.",
                 "status_code": 400,
             }
         chosen = _format_flower(raw_flower)

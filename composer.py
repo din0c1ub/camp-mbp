@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tongues import word_count
+
 BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", str(Path.home() / "camp-mbp")))
 BIN_PATH = Path(os.environ.get("CAMP_POET_BIN", str(BASE_DIR / "bin" / "chapel-poet")))
 COMPOSER_WEIGHTS = Path(os.environ.get("CAMP_COMPOSER_WEIGHTS", str(BASE_DIR / "poet" / "composer.bin")))
@@ -24,7 +26,6 @@ COMPOSER_META = Path(os.environ.get("CAMP_COMPOSER_META", str(BASE_DIR / "poet" 
 DEFAULT_PARAMS = 6_689_024
 COMPOSE_TRIES = 3
 MIN_DUET_WORDS = 5
-_WORD_RE = re.compile(r"[A-Za-z]{2,}")
 
 VALID_CUES = (
     "clock cycle",
@@ -70,15 +71,17 @@ def _load_meta() -> dict[str, Any]:
     }
 
 
-def _pick_cue(cue: str = "", seed_text: str = "") -> str:
+def _pick_cue(cue: str = "", seed_text: str = "") -> tuple[str, str]:
+    """Her cue, and a plain line on where it came from: she never sees a guest's words themselves."""
     clean = " ".join((cue or "").strip().lower().split())
     if clean:
-        return clean[:40]
+        return clean[:40], "the cue you gave"
     low = (seed_text or "").lower()
     for target, kws in _CUE_KEYWORDS:
-        if any(k in low for k in kws):
-            return target
-    return VALID_CUES[secrets.randbelow(len(VALID_CUES))]
+        hit = next((k for k in kws if k in low), "")
+        if hit:
+            return target, f"'{hit}' in the words she was handed"
+    return VALID_CUES[secrets.randbelow(len(VALID_CUES))], "picked at random"
 
 
 def _parse_composition(raw: str, cue: str) -> tuple[str, str]:
@@ -106,7 +109,7 @@ def _parse_composition(raw: str, cue: str) -> tuple[str, str]:
     duet_lines = [
         re.sub(r"\s*-{3,}\s*", " ", l).strip()
         for l in duet_part.splitlines()
-        if _WORD_RE.search(l)
+        if word_count(l, 2)
     ][:6]
     duet_text = "\n".join(duet_lines)[:420].strip()
     return "\n".join(abc_lines).strip(), duet_text
@@ -115,7 +118,7 @@ def _parse_composition(raw: str, cue: str) -> tuple[str, str]:
 async def compose_piece(cue: str = "", seed_text: str = "", temp: float = 0.72) -> dict[str, Any]:
     """Compose one ephemeral 4-bar ABC melody + 2-voice A:/B: duet in pure C."""
     meta = _load_meta()
-    chosen_cue = _pick_cue(cue=cue, seed_text=seed_text)
+    chosen_cue, cue_from = _pick_cue(cue=cue, seed_text=seed_text)
     if not BIN_PATH.exists() or not COMPOSER_WEIGHTS.exists():
         return {
             "ok": False,
@@ -142,7 +145,7 @@ async def compose_piece(cue: str = "", seed_text: str = "", temp: float = 0.72) 
             rng = str(secrets.randbits(63) or 1)
             rc, stdout, stderr = await poet.run_micro(base_cmd + ["--rng", rng])
             abc_score, duet = _parse_composition(stdout, chosen_cue)
-            if rc != 0 or len(_WORD_RE.findall(duet)) >= MIN_DUET_WORDS:
+            if rc != 0 or word_count(duet, 2) >= MIN_DUET_WORDS:
                 break
     except asyncio.TimeoutError:
         return {"ok": False, "cue": chosen_cue, "abc_score": "", "duet": "", "error": "The composer paused too long."}
@@ -161,13 +164,14 @@ async def compose_piece(cue: str = "", seed_text: str = "", temp: float = 0.72) 
     return {
         "ok": True,
         "cue": chosen_cue,
+        "cue_from": cue_from,
         "abc_score": abc_score,
         "duet": duet,
         "composer": f"The Little Composer (Gen {meta.get('generation', 1)}, {meta.get('params', DEFAULT_PARAMS):,} params, {meta.get('weights_mb', 12.78)} MB)",
         "params": meta.get("params", DEFAULT_PARAMS),
         "weights_mb": meta.get("weights_mb", 12.78),
         "elapsed_ms": ms,
-        "note": "Composed live in pure C (nothing kept). Paste `abc_score` into any ABC music player to hear the 4 bars.",
+        "note": "Composed live in pure C (nothing kept). She doesn't hear your words themselves, only one of her 8 cues (see cue_from). Paste `abc_score` into any ABC music player to hear the 4 bars.",
     }
 
 

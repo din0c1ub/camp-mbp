@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from db import get_conn
+from tongues import word_count
 
 BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", str(Path.home() / "camp-mbp")))
 BIN_PATH = Path(os.environ.get("CAMP_POET_BIN", str(BASE_DIR / "bin" / "chapel-poet")))
@@ -137,7 +138,6 @@ def naturalist_lineage() -> dict[str, Any]:
     }
 
 
-_WORD_RE = re.compile(r"[A-Za-z]{3,}")
 MIN_NOTE_WORDS = 5
 OBSERVE_TRIES = 3
 
@@ -159,7 +159,7 @@ def _parse_observation(raw: str, cue: str) -> tuple[str, str]:
         note = "\n".join(parts[4:])
     sk_lines = [l.rstrip()[:38] for l in sk.splitlines() if l.strip()][:6]
     # Keep only lines with words in them; a leftover separator or a run of slashes is sketch, not prose.
-    note_lines = [l.strip() for l in note.splitlines() if _WORD_RE.search(l)]
+    note_lines = [l.strip() for l in note.splitlines() if word_count(l)]
     clean_note = " ".join(re.sub(r"\s*-{3,}\s*", " ", " ".join(note_lines)).split())[:360].strip()
     return "\n".join(sk_lines), clean_note
 
@@ -196,7 +196,7 @@ async def naturalist_observe(cue: str = "", temp: float = 0.68) -> dict[str, Any
             rng = str(secrets.randbits(63) or 1)
             rc, stdout, stderr = await poet.run_micro(cmd + ["--rng", rng])
             woodcut, field_note = _parse_observation(stdout, clean_cue)
-            if rc != 0 or len(_WORD_RE.findall(field_note)) >= MIN_NOTE_WORDS:
+            if rc != 0 or word_count(field_note) >= MIN_NOTE_WORDS:
                 break
     except asyncio.TimeoutError:
         return {"ok": False, "cue": clean_cue, "woodcut": "", "field_note": "", "error": "The naturalist paused too long."}

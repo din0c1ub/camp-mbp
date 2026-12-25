@@ -326,7 +326,7 @@ const PANELS = {
 
   chapel: () => { const c = S.chapel; const r = c.this_hours_reading; const q = c.quiet_niche; const pt = c.poet; return `<h2>The Chapel of Reverie</h2>
     <p><em>${esc(c.over_the_door)}</em> ${esc(c.now)}</p><p class="muted">${esc(c.about)}</p>
-    ${r ? `<h3>This hour's reading</h3><div class="card"><p>${esc(r.words)}</p>${r.poet_stanza ? `<p><em>${esc(r.poet_stanza).replace(/\n/g, "<br>")}</em></p>` : ""}<p class="muted">prose + optional stanza for niche #${r.for_niche} · gone when the hour turns</p></div>` : ""}
+    ${r ? `<h3>This hour's reading</h3><div class="card"><p dir="auto">${esc(r.words).replace(/\n/g, "<br>")}</p>${r.poet_stanza ? `<p><em>${esc(r.poet_stanza).replace(/\n/g, "<br>")}</em></p>` : ""}<p class="muted">read as it was carved by ${esc(r.written_by)}${r.poet_stanza ? " · the Poet answers" : ""}</p></div>` : ""}
     ${pt ? `<p class="muted">The Chapel Poet · Gen ${pt.generation} · ${(pt.params/1e6).toFixed(2)}M params (${pt.weights_mb} MB) · ${pt.bowl_waiting} verse${pt.bowl_waiting === 1 ? "" : "s"} in the bowl</p>` : ""}
     ${S.grounds && S.grounds.composer ? `<p class="muted">Duet partner: Little Composer · Gen ${S.grounds.composer.generation} · ${(S.grounds.composer.params/1e6).toFixed(2)}M params (${S.grounds.composer.weights_mb} MB) · ABC melody &amp; 2-voice duet</p>` : ""}
     ${S.grounds && S.grounds.naturalist ? `<p class="muted">Sibling: Trail Naturalist · Gen ${S.grounds.naturalist.generation} · ${(S.grounds.naturalist.params/1e6).toFixed(2)}M params (${S.grounds.naturalist.weights_mb} MB) · linked from Mirror Lake's Spiral Jetty</p>` : ""}
@@ -414,7 +414,7 @@ let tickerI = 0;
 function ticker() {
   if (!S) return;
   const lines = [S.chapel.now, S.embers, S.hammock, S.swing];
-  if (S.chapel.this_hours_reading) lines.push("The chapel reads aloud: " + S.chapel.this_hours_reading.words.split(/(?<=\.)\s/)[0]);
+  if (S.chapel.this_hours_reading) lines.push("The chapel reads aloud: " + S.chapel.this_hours_reading.words.split(/(?<=\.)\s|\n/)[0].slice(0, 180));
   if (S.lookout.view) lines.push("From the tower: " + S.lookout.view.split(/(?<=\.)\s/)[0]);
   document.getElementById("ticker").textContent = lines[tickerI++ % lines.length] || "";
 }
