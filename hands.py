@@ -4,8 +4,10 @@ down, write a card for another guest, and look out of the window. Nothing here r
 Owner, 2026-12-27: "Lets give the tools you suggested but no guestbook."
 
 One quick call decides whether anything is wanted, and its words are thrown away. The camp does the thing, and what was done
-goes on the Wayfarer's page ("I turned the lanterns down. I"), so it carries on from there in its own voice. Deciding and
+goes on the Wayfarer's page ("I turned the lanterns down,"), so it carries on from there in its own voice. Deciding and
 talking in one go made it sound like a receipt; talking alone, it promised things and did none of them (RESULTS.md, 12-27).
+
+Round 72: left at the comma, it says what's in the glass, and it's what was asked for. Left to name the drink itself, it never was.
 """
 from __future__ import annotations
 
@@ -35,7 +37,9 @@ TOOLS = [
     _tool("pass_a_card", "Write a card for another guest, or for whoever comes in next, with a message from the one who's talking.",
           to="who it's for: a guest, or 'the next guest'", words="the message"),
     _tool("look_out_of_the_window", "Look outside: the lake, the moon, the sky, how dark it is."),
+    _tool("just_talk", "Nothing to fetch or do: they're thanking you, telling you something, or only talking."),
 ]
+ALOUD = ' I said, "'        # where its page stops when it's going to say something
 
 
 def new_room() -> dict[str, Any]:
@@ -85,7 +89,7 @@ def outside(when: datetime, candles: int = 0, ripples: bool = False) -> str:
 async def decide(url: str, who: str, line: str, room: dict[str, Any], within: float = 40) -> tuple[str, dict[str, str]]:
     """Which of the four is wanted, if any. ('', {}) for none, or if the call goes wrong: it can always just talk."""
     glass = room["glasses"].get(who)
-    about = f"({who} is drinking {glass}.)\n" if glass else ""
+    about = f"({who} already has a full glass of {glass}.)\n" if glass else ""
     line = re.sub(r"\s*,?\s*\b(the )?wayfarer\b,?\s*", " ", line, flags=re.I).strip(" ,") or line   # it knows who it is
     try:
         async with httpx.AsyncClient(timeout=within) as client:
@@ -98,34 +102,48 @@ async def decide(url: str, who: str, line: str, room: dict[str, Any], within: fl
         return "", {}
     if not isinstance(args, dict) or _same(_plain(args.get("words"), CARD_MAX), _plain(line, CARD_MAX)):   # that's only what they said, not a message
         return "", {}
-    return call.get("name") or "", args
+    return "" if call.get("name") == "just_talk" else call.get("name") or "", args
+
+
+def _glass_of(drink: str, line: str) -> str:
+    """The way they said it: something cool and herbal, but a glass of static and lime."""
+    if re.match(r"(an?|the|some|something|anything|whatever|your|my|one|another)\b", drink, re.I):
+        return drink
+    return ("something " if re.search(rf"\bsomething\s+{re.escape(drink.split()[0])}\b", line, re.I) else "a glass of ") + drink
 
 
 def do(what: str, args: dict[str, str], who: str, here: list[str], room: dict[str, Any], when: datetime, candles: int = 0,
-       ripples: bool = False) -> str:
-    """Do it, and say what was done the way it goes on the page (after "I"). '' if it doesn't come to anything."""
+       ripples: bool = False, line: str = "") -> str:
+    """Do it, and say what was done the way it goes on the page (after "I"), stopping where the Wayfarer goes on.
+    '' if it doesn't come to anything."""
     if what == "pour":
         drink = re.sub(r"^(a|an|some|the)?\s*(glass|cup|mug) of\s+", "", _plain(args.get("drink"), DRINK_MAX), flags=re.I)
         guest = next((n for n in here if _same(n, _plain(args.get("guest"), 40))), who)
         if not drink or any(_same(drink, n) for n in [*here, who]):    # a guest isn't a drink
             return ""
         vessel = _glass_for(guest, room)
-        room["glasses"][guest] = drink
-        return f" reached for {vessel} and poured {guest} a glass of {drink}."
+        poured = _glass_of(drink, line)
+        room["glasses"][guest] = poured.removeprefix("a glass of ")
+        return f" reached for {vessel} and poured {guest} {poured},"
     if what == "lanterns":
         way = "down" if re.search(r"down|dim|soft|low", str(args.get("way")), re.I) else "up"
         room["lanterns"] = f"turned {way}"
-        return f" turned the lanterns {way}."
+        return f" turned the lanterns {way},"
     if what == "pass_a_card":
         to, words = _plain(args.get("to"), 40), _plain(args.get("words"), CARD_MAX)
         to = next((n for n in here if _same(n, to)), NEXT if re.fullmatch(r"(the )?next( (guest|person|one|visitor|arrival))?|anyone|anybody|someone|somebody|whoever.*", to, re.I) else to)
         if not to or not words or _same(to, who) or "wayfarer" in to.lower() or sum(_same(c["to"], to) for c in room["cards"]) >= CARDS_EACH:
             return ""
         room["cards"].append({"to": to, "from": who, "words": words, "here": [n.lower() for n in [*here, who]] if to == NEXT else []})
-        return f" wrote it on a card for {to}: \"{words}.\""
+        return f" wrote it on a card for {to}: \"{words}.\"{ALOUD}"
     if what == "look_out_of_the_window":
-        return f" looked out of the window. {outside(when, candles, ripples)}"
+        return f" looked out of the window. {outside(when, candles, ripples)}{ALOUD}"
     return ""
+
+
+def told(did: str) -> str:
+    """What was done, when nothing else gets said about it."""
+    return did.removesuffix(ALOUD).removesuffix(",") + ("." if did.endswith(",") else "")
 
 
 def cards_for(name: str, room: dict[str, Any]) -> list[dict[str, str]]:

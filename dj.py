@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -144,8 +145,8 @@ def playing(party: int, ends: float = 0.0, who: str = "composer", hear: str = ""
     def named(bars: list[str]) -> str:
         return " ".join(NOTES[a] + ("m" if (b - a) % 12 == 3 else "") for a, b, _c in chip.chords(bars, r["key"], r["tapes"]["a"].get("low")))
     old = [what for k, what in (("low", "bass line"), ("answer", "second tune")) if (r["tapes"]["a"].get(k) or {}).get("earlier")]
-    by = r.get("by", "The Little Composer")
-    return {"by": by + (", sitting in" if night["who"] != "explorer" and r.get("by") else ""), "record": r["title"], "key": r["key"], "beats_a_minute": chip.BPM,
+    by, left = r.get("by", "The Little Composer"), round(RECORD_S - (time.time() - night["since"]))
+    return {"by": by + (", sitting in" if night["who"] != "explorer" and r.get("by") else ""), "record": r["title"], "seconds_left": max(0, left), "key": r["key"], "beats_a_minute": chip.BPM,
             "played_on": chip.who_plays(r) + (", and the drummer's gone home" if r.get("late") and not r.get("by") else ""),
             **({"mixed_out_of": r["before"]["title"]} if r["before"] else {}),
             "tune": "|" + "|".join(r["a"]) + "|", "under_it": named(r["a"]),
@@ -169,6 +170,12 @@ def _press(r: dict[str, Any]) -> bytes:
         return wav
     return subprocess.run([lame, "-loglevel", "error", "-i", "pipe:0", "-af", "volume=5dB,alimiter=limit=0.9", "-b:a", "96k", "-f", "mp3", "pipe:1"],
                           input=wav, capture_output=True, check=True, timeout=60).stdout
+
+
+def on_the_label(party: int) -> str:
+    """The record's name, plain enough for a header."""
+    r = (_nights.get(party) or {}).get("now")
+    return re.sub(r"[^A-Za-z0-9 ,.'()-]+", "", f"{r['title']}, in {r['key']}") if r else ""
 
 
 async def record(party: int) -> bytes:

@@ -3044,16 +3044,17 @@ async def api_ballroom(party: int = 0, since: int = 0, name: str = ""):
     return _chapel_http(ballroom.look(party, since, name))
 
 
-@app.get("/api/ballroom/{party}/record")
+@app.api_route("/api/ballroom/{party}/record", methods=["GET", "HEAD"])
 async def api_ballroom_record(party: int, request: Request):
     """The record that's on in the Ballroom, as sound."""
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("ballroom", get_client_ip(request), limit=20, window_s=60)
     import dj
-    sound = await dj.record(party)
+    label, sound = dj.on_the_label(party), await dj.record(party)
     if not sound:
         raise HTTPException(status_code=404, detail="Nothing's playing there just now.")
-    return Response(content=sound, media_type="audio/wav" if sound[:4] == b"RIFF" else "audio/mpeg")
+    return Response(content=sound, media_type="audio/wav" if sound[:4] == b"RIFF" else "audio/mpeg",
+                    headers={"X-Record": label, "Content-Disposition": f'inline; filename="{label}.mp3"'})
 
 
 @app.post("/api/ballroom")
@@ -3139,16 +3140,18 @@ async def api_night_set(request: Request, name: str = "", since: int = 0):
     return _chapel_http(night_set.look(request.headers.get("x-invitation") or "", name, since))
 
 
-@app.get("/api/night-set/record")
+@app.api_route("/api/night-set/record", methods=["GET", "HEAD"])
 async def api_night_set_record(request: Request):
     """The record that's on where the Night Explorer is."""
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("ballroom", get_client_ip(request), limit=20, window_s=60)
     import night_set
-    sound = await night_set.record(request.headers.get("x-invitation") or "")
+    word = request.headers.get("x-invitation") or ""
+    label, sound = night_set.on_the_label(word), await night_set.record(word)
     if not sound:
         raise HTTPException(status_code=404, detail="Nothing's playing that you can hear from here.")
-    return Response(content=sound, media_type="audio/wav" if sound[:4] == b"RIFF" else "audio/mpeg")
+    return Response(content=sound, media_type="audio/wav" if sound[:4] == b"RIFF" else "audio/mpeg",
+                    headers={"X-Record": label, "Content-Disposition": f'inline; filename="{label}.mp3"'})
 
 
 @app.post("/api/night-set")
