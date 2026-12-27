@@ -446,7 +446,7 @@ async def walk(place: str = "", cue: str = "") -> dict[str, Any]:
     if pinecone.is_home(pid):  # the Naturalist lives here too, and isn't working
         return {
             "place": pid, "name": name, "kind": kind, "description": pinecone.OUTSIDE, "saved_sketch": ascii_art,
-            "shades_drawn": True, "paths_from_here": paths,
+            "shades_drawn": True, **pinecone.letterbox(), "paths_from_here": paths,
             "how": "Walk on by whenever you like: place='<next>' from paths_from_here.",
         }
     obs = await naturalist_observe(cue=chosen_cue)

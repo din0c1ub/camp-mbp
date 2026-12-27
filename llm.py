@@ -418,6 +418,34 @@ async def _wardrobe_chat_once(
         wardrobe_queue.release(q["slot"], served)
 
 
+_OWN_WORDS = {"gemma": "<|turn>model\n", "qwen": "<|im_start|>assistant\n<think>\n\n</think>\n\n"}
+
+
+async def wardrobe_continue(model_id: str, text: str, max_tokens: int = 90) -> str:
+    """Let a body go on writing from where a page stops, with no instructions and nobody speaking first (Round 66).
+    The page sits where the body's own words go; on bare paper the same bodies wrote textbook questions and "As an AI".
+    '' if it can't."""
+    own = next((v for k, v in _OWN_WORDS.items() if k in model_id), "")
+    q = await wardrobe_queue.acquire(model_id)
+    served: Optional[str] = None
+    try:
+        runtime = await get_wardrobe_runtime_status(q["url"])
+        if not runtime["router_up"]:
+            return ""
+        served = _match_router_model_id(model_id, runtime["models"])
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            resp = await client.post(f"{q['url']}/v1/completions", json={
+                "model": served, "prompt": own + re.sub(r"<\|?|\|?>", "", text[-2400:]), "max_tokens": max_tokens, "temperature": 0.95, "top_p": 0.92,
+                "repeat_penalty": 1.12, "dry_multiplier": 0.8, "dry_allowed_length": 3, "dry_penalty_last_n": 1024,  # don't copy the last page out again
+                "stop": ["###", "```", "<"], "stream": False})
+            resp.raise_for_status()
+            return resp.json()["choices"][0]["text"].rstrip()
+    except Exception:
+        return ""
+    finally:
+        wardrobe_queue.release(q["slot"], served)
+
+
 async def dreamer_chat(
     system_prompt: str,
     user_prompt: str,

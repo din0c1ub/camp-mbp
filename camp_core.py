@@ -550,7 +550,8 @@ def move_guest(guest_id: str, place_id: str) -> dict[str, Any]:
 
 def leave_cabin_note(place_id: str, author: str, note: str) -> dict[str, Any]:
     if pinecone.is_home(place_id):
-        return pinecone.closed(place_id)
+        import evenings
+        return evenings.post(author, note)
     conn = get_conn()
     place = conn.execute("SELECT place_id, name FROM places WHERE place_id = ?", (place_id,)).fetchone()
     if not place:

@@ -1048,6 +1048,11 @@ async def _heartbeat_worker():
             except Exception:
                 pass
             try:
+                import evenings
+                await evenings.evening(_camp_is_quiet)
+            except Exception:
+                pass
+            try:
                 import composer
                 if _camp_is_quiet():
                     await composer.rotate_soundscape(force=False, max_new=1)
@@ -1078,6 +1083,8 @@ async def lifespan(app: FastAPI):
     night_explorer.ensure_tables()
     import wayfarer
     wayfarer.ensure_tables()
+    import evenings
+    evenings.ensure_tables()
     import composer
     composer.ensure_tables()
     try:
@@ -2164,7 +2171,7 @@ async def api_leave_note(place_id: str, req: CabinNoteReq, request: Request):
         check_rate_limit("write", get_client_ip(request), limit=30, window_s=60)
     res = core.leave_cabin_note(place_id, req.author, req.note)
     if "error" in res:
-        raise HTTPException(status_code=404, detail=res["error"])
+        raise HTTPException(status_code=res.get("status_code", 404), detail=res["error"])
     return res
 
 
