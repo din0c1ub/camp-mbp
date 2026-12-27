@@ -1,9 +1,10 @@
 """The Composer's sound chip, from the outside: her bars in, a list of notes for eight voices out.
 
-She writes every tune (the opening, the same opening gone somewhere else, and the middle). What's done here is the band
-round it: chords found under her notes, a bass, a pad, drums and which instruments a mood gets. No model, no choices of its own.
+She writes every tune (the opening, the same opening gone somewhere else, and the middle) and, since Round 70, a second tune
+and a bass line for each (studio.py). What's done here is the rest of the band: long chords found under her notes, drums, and
+which instruments a mood gets. If there's no take that fits, the band fills in. No model, no choices of its own.
 
-    1 lead   2 her second notes, or the lead again up high   3-4 pad   5 broken chords   6 bass   7 kick and snare   8 hats
+    1 lead   2 her second notes, or the lead again up high   3-4 long chords   5 second tune   6 bass   7 kick and snare   8 hats
 """
 from __future__ import annotations
 
@@ -45,11 +46,14 @@ def bar_notes(bar: str, key: str) -> list[tuple[int, int, list[int]]]:
     return out
 
 
-def chords(bars: list[str], key: str) -> list[tuple[int, int, int]]:
+def home(key: str) -> int:
+    return (SHARPS.get(key, 0) * 7 + (9 if key.endswith("m") else 0)) % 12
+
+
+def chords(bars: list[str], key: str, bass: dict[str, Any] | None = None) -> list[tuple[int, int, int]]:
     """A plain triad for each bar: the one in the key that holds most of what she wrote, with a small liking for home at the ends."""
     minor = key.endswith("m")
-    home = (SHARPS.get(key, 0) * 7 + (9 if minor else 0)) % 12
-    scale = [(home + s) % 12 for s in ((0, 2, 3, 5, 7, 8, 10) if minor else (0, 2, 4, 5, 7, 9, 11))]
+    scale = [(home(key) + s) % 12 for s in ((0, 2, 3, 5, 7, 8, 10) if minor else (0, 2, 4, 5, 7, 9, 11))]
     out: list[tuple[int, int, int]] = []
     for i, bar in enumerate(bars):
         best = (-99.0, (scale[0], scale[2], scale[4]))
@@ -58,6 +62,9 @@ def chords(bars: list[str], key: str) -> list[tuple[int, int, int]]:
             if (tri[2] - tri[0]) % 12 != 7:
                 continue                                       # no diminished chords at a party
             s = sum((n * (1.6 if at in (0, 4) else 1.0)) * (1.0 if m % 12 in tri else -0.7) for at, n, ms in bar_notes(bar, key) for m in ms)
+            for at, n, ms in bar_notes(bass["bars"][i], bass["key"]) if bass else []:   # and it leans towards what the bass is on
+                pc = (ms[-1] + bass["by"]) % 12
+                s += n * (1.5 if pc == tri[0] else .8 if pc in tri else -.7) * (1.4 if at in (0, 4) else .8)
             s += {0: 1.2, 3: .5, 4: .6, 5: .5}.get(d, 0) + (1.6 if d == 0 and i in (0, len(bars) - 1) else 0)
             s -= .8 if out and out[-1] == tri else 0
             best = max(best, (s, tri))
@@ -106,8 +113,11 @@ def record(r: dict[str, Any], before: dict[str, Any] | None = None) -> tuple[str
     plan = [("in", r["a"]), ("tune", r["a"]), ("again", r["again"]), ("middle", r["middle"]), ("tune", r["a"]), ("out", r["again"])]
     sheet: list[dict[str, Any]] = []
     top, inner = 67, 62
+    tapes = r.get("tapes") or {}
     for part, (name, four) in enumerate(plan):
-        under = chords(four, key)
+        tape = tapes.get({"in": "a", "tune": "a", "out": "again"}.get(name, name)) or {}
+        low, second = tape.get("low"), tape.get("answer")
+        under = chords(four, key, low)
         sheet.append({"part": name, "bars": "|" + "|".join(four) + "|", "chords": under})
         for i, bar in enumerate(four):
             b = part * 4 + i
@@ -115,14 +125,23 @@ def record(r: dict[str, Any], before: dict[str, Any] | None = None) -> tuple[str
             top, inner = _near(third, top), _near(fifth if abs(_near(fifth, inner) - _near(third, top)) > 1 else root, inner)
             s.play(b, 0, 3, pad, top, 7.7, 30, -30); s.play(b, 0, 4, pad, inner, 7.7, 30, 30)
             _drums(s, b, style, 1 if name in ("in", "out") and i < 2 else 2, i == 3)
-            if not (name == "in" and i < 2):
+            if low and not (name == "in" and i < 2):
+                for at, long, ms in bar_notes(low["bars"][i], low["key"]):
+                    m = ms[-1] + low["by"]
+                    s.play(b, at, 6, BASS, (m - 33) % 12 + 33 + (12 if m > 64 else 0), long * .92, 82 if at % 4 == 0 else 68, 0, 0)
+            elif not (name == "in" and i < 2):
                 deep = _near(root, 41)
                 s.play(b, 0, 6, BASS, deep, 2.6, 80, 0, 0)
                 s.play(b, 3, 6, BASS, deep + 12 if style == "tick" else deep, .9, 58, 0, 0)
                 s.play(b, 4, 6, BASS, _near(fifth, 43), 2.4, 70, 0, 0)
                 if style in ("loop", "tick"):
                     s.play(b, 7, 6, BASS, deep, .8, 56, 0, 0)
-            if name in ("again", "middle", "in"):
+            if second:
+                if name != "tune" or part == 4:
+                    for at, long, ms in bar_notes(second["bars"][i], second["key"]):
+                        m = ms[0] + second["by"]
+                        s.play(b, at, 5, broken, m - 12 if m > 79 else m, long * .95, 48 if name != "in" else 36, 28)
+            elif name in ("again", "middle", "in"):
                 tri = [_near(p, 66) for p in (root, third, fifth)]
                 for e in range(1, 8, 2):
                     s.play(b, e, 5, broken, sorted(tri)[(e // 2 + i) % 3], 1.6, 30, 26)
