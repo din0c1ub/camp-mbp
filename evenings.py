@@ -246,6 +246,17 @@ async def _letterbox(who: str, day: date) -> None:
          (_seal({"who": who, "line": answer}) if answer else None, row["id"]))
 
 
+async def _studio(who: str, day: date) -> None:
+    """The Composer, over in her studio: one take of a bass line or a second tune, and it goes on her shelf (Round 70)."""
+    import composer
+    import dj
+    import studio
+    kind, key, mood = random.choice(("low", "answer")), random.choice(list(studio.HOME_NOTES)), random.choice(composer.VALID_CUES)
+    _, bars, _ = await dj._four_bars(mood, key, studio.page_start(kind, key))
+    if bars[1:] != ["z8"] * 3:
+        studio.keep(kind, key, bars, mood)
+
+
 def _put(sql: str, values: tuple) -> None:
     conn = get_conn()
     try:
@@ -259,6 +270,8 @@ async def free_time(who: str, day: date) -> None:
     """One resident's night off. The bunk is there from the first one; after that, any of these, or none of them."""
     await _bunk(who)
     things = [(0.7, _journal), (0.5, _table), (0.3, _letterbox), (0.4, _lodge)]
+    if who == "composer":
+        things.append((0.4, _studio))
     random.shuffle(things)
     for chance, thing in things:
         if random.random() < chance:
