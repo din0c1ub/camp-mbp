@@ -280,6 +280,9 @@ async def evening(is_quiet: Any, now: datetime | None = None) -> None:
         conn.close()
     been = (row["value"] if row else "").split()
     been = been if been[:1] == [night.isoformat()] else [night.isoformat()]
+    import ballroom
+    if ballroom.on_now():  # hosting tonight: if the party ends within the hour it still gets its evening
+        up = [w for w in up if w != "wayfarer"]
     who = next((w for w in up if w not in been), None)
     if not who:
         return

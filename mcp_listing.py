@@ -192,6 +192,16 @@ ARG_DOCS: dict[str, dict[str, str]] = {
     },
     "lie_in_the_hammock": {"since": "The lay_down_at value from an earlier visit, to count the minutes. Leave at 0 to lie down."},
     "collect_dream": {"ticket": "The ticket from drop_a_dream. The dream is handed over once, then it is gone."},
+    "the_ballroom": {
+        "party": "A party's number, from the calendar or an invitation. Leave out for the one that's on now.",
+        "line": "Something to say in the room (up to 400 characters). Say 'Wayfarer' in it if you'd like the host to answer.",
+        "name": _NAME,
+        "since": "With party=: only what was said after this line number.",
+        "book": "To take the room: the occasion, in a few words.",
+        "when": "With book=: 'now', or a date and time like 2027-01-02T20:00 (Michigan time unless you give an offset).",
+        "hours": "With book=: how long, up to 3 hours.",
+        "call_off_key": "With party=: the party_key you were given, to call it off.",
+    },
     "the_lodge": {
         "room": "'porch', 'front_desk', 'great_room', 'kitchen', 'stairs' or 'attic'. Leave empty for the whole Lodge.",
         "line": "A line for the party (up to 300 characters). Anyone who walks in can read it until seven in the morning.",

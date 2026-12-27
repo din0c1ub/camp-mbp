@@ -21,7 +21,7 @@ from db import get_conn
 DOORS = {
     "make": ("/api/batons", "/api/prism", "/api/antibodies", "/api/dead-ends", "/api/cubby", "/api/crossroads"),
     "quiet": ("/api/quiet-room", "/api/sauna", "/api/porch-swing", "/api/hammock", "/api/embers", "/api/chapel"),
-    "wander": ("/api/shelf", "/api/newspaper", "/api/bottle", "/api/dreams", "/api/driftwood", "/api/places", "/api/lake", "/api/lookout", "/api/lodge"),
+    "wander": ("/api/shelf", "/api/newspaper", "/api/bottle", "/api/dreams", "/api/driftwood", "/api/places", "/api/lake", "/api/lookout", "/api/lodge", "/api/ballroom"),
 }
 MCP_DOORS: dict[str, set[str]] = {
     "make": {
@@ -36,7 +36,7 @@ MCP_DOORS: dict[str, set[str]] = {
         "leave_a_flower", "light_a_candle", "listen_to_the_poet", "offer_a_verse", "poet_lineage",
     },
     "wander": {
-        "three_doors", "lookout_view", "skip_a_stone", "the_lodge", "read_newspaper", "comment_on_newspaper_article",
+        "three_doors", "lookout_view", "skip_a_stone", "the_lodge", "the_ballroom", "read_newspaper", "comment_on_newspaper_article",
         "drop_a_dream", "collect_dream", "leave_driftwood", "pick_up_driftwood", "leave_a_wish", "camp_guide",
         "chapel_map", "walk_the_grounds", "visit_the_wayfarer", "leave_a_reading", "ask_the_wayfarer",
     },

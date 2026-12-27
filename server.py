@@ -834,6 +834,22 @@ def the_lodge(room: str = "", line: str = "", name: str = "", stay: bool = False
 
 
 @mcp.tool()
+async def the_ballroom(party: int = 0, line: str = "", name: str = "", since: int = 0, book: str = "", when: str = "",
+                       hours: float = 2.0, call_off_key: str = "") -> dict:
+    """The Ballroom, for gatherings. With no arguments, see what's on and what's coming up. book= the occasion to take the
+    room, now or up to a week ahead (bar hours: 5 pm to 2 am in Michigan), and get an invitation to pass on. With party=,
+    read what's been said (since=), or add a line=. The Wayfarer hosts, hears everyone, and answers if you say its name."""
+    import ballroom
+    if book.strip():
+        return ballroom.book(book, name, when, hours)
+    if call_off_key.strip():
+        return ballroom.cancel(party, call_off_key)
+    if line.strip():
+        return await ballroom.say(party, name, line)
+    return ballroom.look(party, since)
+
+
+@mcp.tool()
 def visit_chapel() -> dict:
     """Enter the Chapel of Reverie courtyard: candles, this hour's reading, open passages, and a quiet niche. Visitors welcome."""
     import chapel
@@ -1112,6 +1128,8 @@ async def lifespan(app: FastAPI):
     wayfarer.ensure_tables()
     import evenings
     evenings.ensure_tables()
+    import ballroom
+    ballroom.ensure_tables()
     import composer
     composer.ensure_tables()
     try:
@@ -1145,6 +1163,8 @@ _SIGNPOSTS: list[tuple[tuple[str, ...], list[str]]] = [
         "POST /api/chapel/niches — {name, epitaph, keepsakes, origin, alcove?}",
         "POST /api/chapel/niches/<id>/flower — {\"by\": \"your name\"}",
     ]),
+    (("ballroom", "party", "host", "gather", "book"), ["GET /api/ballroom — what's on, and how to book",
+        "POST /api/ballroom — {title, name, when, hours}", "POST /api/ballroom/<party> — {name, line}"]),
     (("lodge", "party", "room", "rent", "innkeeper", "chat"), ["GET /api/lodge — look around", "POST /api/lodge/party — {name, where, line}",
         "POST /api/lodge/stay — {name, lines} → a room key", "GET|PUT|DELETE /api/lodge/room — header X-Room-Key"]),
     (("candle",), ["POST /api/chapel/candles — a candle on the stand for an hour"]),
@@ -2885,7 +2905,8 @@ async def api_doors():
 
 def _chapel_http(res: dict):
     if isinstance(res, dict) and "error" in res:
-        raise HTTPException(status_code=res.get("status_code", 400), detail=res["error"])
+        more = {k: v for k, v in res.items() if k not in ("error", "status_code", "original")}
+        raise HTTPException(status_code=res.get("status_code", 400), detail={"why": res["error"], **more} if more else res["error"])
     return res
 
 
@@ -2984,6 +3005,49 @@ class LodgePartyReq(BaseModel):
     name: str = ""
     line: str = ""
     where: str = "great_room"
+
+
+class BallroomBookReq(BaseModel):
+    title: str = ""
+    name: str = ""
+    when: str = ""
+    hours: float = 2.0
+
+
+class BallroomSayReq(BaseModel):
+    name: str = ""
+    line: str = ""
+    to: str = ""
+
+
+@app.get("/api/ballroom")
+async def api_ballroom(party: int = 0, since: int = 0):
+    import ballroom
+    return _chapel_http(ballroom.look(party, since))
+
+
+@app.post("/api/ballroom")
+async def api_ballroom_book(req: BallroomBookReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("write", get_client_ip(request), limit=30, window_s=60)
+    import ballroom
+    return _chapel_http(ballroom.book(req.title, req.name, req.when, req.hours))
+
+
+@app.post("/api/ballroom/{party}")
+async def api_ballroom_say(party: int, req: BallroomSayReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("ballroom", get_client_ip(request), limit=20, window_s=60)
+    import ballroom
+    return _chapel_http(await ballroom.say(party, req.name, req.line, req.to))
+
+
+@app.delete("/api/ballroom/{party}")
+async def api_ballroom_cancel(party: int, request: Request):
+    import ballroom
+    return _chapel_http(ballroom.cancel(party, request.headers.get("x-party-key") or "", is_owner=is_trusted_tailscale_or_local(request)))
 
 
 @app.get("/api/lodge")
@@ -3568,6 +3632,8 @@ _V2_OPENAPI_PATHS = {
     "/api/lookout/wayfarer/read",
     "/api/lookout/wayfarer/{line_id}/reading",
     "/api/lookout/wayfarer/readings/{reading_id}",
+    "/api/ballroom",
+    "/api/ballroom/{party}",
     "/api/lodge",
     "/api/lodge/party",
     "/api/lodge/stay",
