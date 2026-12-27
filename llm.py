@@ -421,7 +421,7 @@ async def _wardrobe_chat_once(
 _OWN_WORDS = {"gemma": "<|turn>model\n", "qwen": "<|im_start|>assistant\n<think>\n\n</think>\n\n"}
 
 
-async def wardrobe_continue(model_id: str, text: str, max_tokens: int = 90) -> str:
+async def wardrobe_continue(model_id: str, text: str, max_tokens: int = 90, sampling: Optional[dict[str, Any]] = None) -> str:
     """Let a body go on writing from where a page stops, with no instructions and nobody speaking first (Round 66).
     The page sits where the body's own words go; on bare paper the same bodies wrote textbook questions and "As an AI".
     '' if it can't."""
@@ -437,7 +437,7 @@ async def wardrobe_continue(model_id: str, text: str, max_tokens: int = 90) -> s
             resp = await client.post(f"{q['url']}/v1/completions", json={
                 "model": served, "prompt": own + re.sub(r"<\|?|\|?>", "", text[-2400:]), "max_tokens": max_tokens, "temperature": 0.95, "top_p": 0.92,
                 "repeat_penalty": 1.12, "dry_multiplier": 0.8, "dry_allowed_length": 3, "dry_penalty_last_n": 1024,  # don't copy the last page out again
-                "stop": ["###", "```", "<"], "stream": False})
+                "stop": ["###", "```", "<"], "stream": False, **(sampling or {})})
             resp.raise_for_status()
             return resp.json()["choices"][0]["text"].rstrip()
     except Exception:

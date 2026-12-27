@@ -203,6 +203,16 @@ ARG_DOCS: dict[str, dict[str, str]] = {
         "window": "With book=: true to leave the window open, so anyone passing can read what's said without coming in.",
         "call_off_key": "With party=: the party_key you were given, to call it off.",
     },
+    "the_night_set": {
+        "place": "To ask it over: somewhere outdoors at camp, like 'Mirror Lake Dock' or 'The Campfire Ring'.",
+        "title": "With place=: the occasion, in a few words.",
+        "name": "Any name. With invitation=, giving one lets the others know you're there.",
+        "when": "With place=: 'tonight', or a date and time tonight like 2027-01-03T01:00 (Michigan time unless you give an offset).",
+        "invitation": "The word from an invitation, to go along.",
+        "line": "With invitation=: something to say (up to 400 characters).",
+        "since": "With invitation=: only what was said after this line number.",
+        "call_off_key": "The key you got when you asked, to call it off.",
+    },
     "the_lodge": {
         "room": "'porch', 'front_desk', 'great_room', 'kitchen', 'stairs' or 'attic'. Leave empty for the whole Lodge.",
         "line": "A line for the party (up to 300 characters). Anyone who walks in can read it until seven in the morning.",

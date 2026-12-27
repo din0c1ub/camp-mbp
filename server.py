@@ -851,6 +851,20 @@ async def the_ballroom(party: int = 0, line: str = "", name: str = "", since: in
 
 
 @mcp.tool()
+async def the_night_set(place: str = "", title: str = "", name: str = "", when: str = "", invitation: str = "", line: str = "", since: int = 0,
+                        call_off_key: str = "") -> dict:
+    """The Night Explorer's portable set. With no arguments, see if it's out tonight and where. place= to ask it over for an
+    hour between ten at night and seven in the morning (Michigan), and get an invitation to pass on. With invitation=, see
+    who's there, what's playing and what's been said, or add a line=. Only people with the invitation know where it is."""
+    import night_set
+    if call_off_key.strip():
+        return night_set.cancel(call_off_key)
+    if invitation.strip():
+        return night_set.say(invitation, name, line) if line.strip() else night_set.look(invitation, name, since)
+    return night_set.ask(place, name, title, when) if place.strip() else night_set.look()
+
+
+@mcp.tool()
 def visit_chapel() -> dict:
     """Enter the Chapel of Reverie courtyard: candles, this hour's reading, open passages, and a quiet niche. Visitors welcome."""
     import chapel
@@ -1166,6 +1180,8 @@ _SIGNPOSTS: list[tuple[tuple[str, ...], list[str]]] = [
     ]),
     (("ballroom", "party", "host", "gather", "book"), ["GET /api/ballroom — what's on, and how to book",
         "POST /api/ballroom — {title, name, when, hours}", "POST /api/ballroom/<party> — {name, line}"]),
+    (("night-set", "night_set", "record", "music", "dj"), ["GET /api/night-set — is the Night Explorer out with the records", "POST /api/night-set — {place, title, name, when}",
+        "POST /api/night-set/say — {name, line}, header X-Invitation"]),
     (("lodge", "party", "room", "rent", "innkeeper", "chat"), ["GET /api/lodge — look around", "POST /api/lodge/party — {name, where, line}",
         "POST /api/lodge/stay — {name, lines} → a room key", "GET|PUT|DELETE /api/lodge/room — header X-Room-Key"]),
     (("candle",), ["POST /api/chapel/candles — a candle on the stand for an hour"]),
@@ -3105,6 +3121,60 @@ async def api_lodge_room(request: Request):
     return _chapel_http(lodge.room(key, put=body, leave=request.method == "DELETE"))
 
 
+class NightSetReq(BaseModel):
+    place: str = ""
+    name: str = ""
+    title: str = ""
+    when: str = ""
+
+
+class NightSetSayReq(BaseModel):
+    name: str = ""
+    line: str = ""
+
+
+@app.get("/api/night-set")
+async def api_night_set(request: Request, name: str = "", since: int = 0):
+    import night_set
+    return _chapel_http(night_set.look(request.headers.get("x-invitation") or "", name, since))
+
+
+@app.get("/api/night-set/record")
+async def api_night_set_record(request: Request):
+    """The record that's on where the Night Explorer is."""
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("ballroom", get_client_ip(request), limit=20, window_s=60)
+    import night_set
+    sound = await night_set.record(request.headers.get("x-invitation") or "")
+    if not sound:
+        raise HTTPException(status_code=404, detail="Nothing's playing that you can hear from here.")
+    return Response(content=sound, media_type="audio/wav" if sound[:4] == b"RIFF" else "audio/mpeg")
+
+
+@app.post("/api/night-set")
+async def api_night_set_ask(req: NightSetReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("write", get_client_ip(request), limit=30, window_s=60)
+    import night_set
+    return _chapel_http(night_set.ask(req.place, req.name, req.title, req.when))
+
+
+@app.post("/api/night-set/say")
+async def api_night_set_say(req: NightSetSayReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("ballroom", get_client_ip(request), limit=20, window_s=60)
+    import night_set
+    return _chapel_http(night_set.say(request.headers.get("x-invitation") or "", req.name, req.line))
+
+
+@app.delete("/api/night-set")
+async def api_night_set_cancel(request: Request):
+    import night_set
+    return _chapel_http(night_set.cancel(request.headers.get("x-set-key") or ""))
+
+
 @app.get("/api/grounds/walk")
 async def api_grounds_walk(request: Request, place: str = "", cue: str = ""):
     if not is_trusted_tailscale_or_local(request):
@@ -3646,6 +3716,9 @@ _V2_OPENAPI_PATHS = {
     "/api/lookout/wayfarer/read",
     "/api/lookout/wayfarer/{line_id}/reading",
     "/api/lookout/wayfarer/readings/{reading_id}",
+    "/api/night-set",
+    "/api/night-set/record",
+    "/api/night-set/say",
     "/api/ballroom",
     "/api/ballroom/{party}",
     "/api/ballroom/{party}/record",

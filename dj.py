@@ -17,6 +17,7 @@ import secrets
 import shutil
 import subprocess
 import time
+from datetime import datetime
 from typing import Any
 
 import chip
@@ -25,6 +26,8 @@ import studio
 
 CHIP_BIN = os.environ.get("CAMP_CHIP_BIN", str(composer.BASE_DIR / "bin" / "chapel-chip"))
 RECORD_S = 24 * 8 * chip.EIGHTH
+SITS_IN_UNTIL = 3                 # the Night Explorer sits in from midnight
+LATE_S = 15 * 60                  # near last call the drummer packs up; what she plays is still up to her
 NEXT_DOOR = {"G": ("D", "C", "Em"), "D": ("G", "Bm"), "C": ("G", "F", "Am"), "F": ("C", "Dm"), "Em": ("G", "D", "Am"),
              "Am": ("C", "Em", "Dm"), "Dm": ("F", "Am"), "Bm": ("D", "Em")}
 NOTES = "C C# D Eb E F F# G Ab A Bb B".split()
@@ -67,6 +70,16 @@ async def _tracks(cue: str, key: str, parts: dict[str, list[str]]) -> dict[str, 
     return await asyncio.to_thread(lambda: {name: {k: t for k in ("low", "answer") if (t := studio.pick(k, bars, key))} for name, bars in parts.items()})
 
 
+async def _asks(cue: str) -> int | None:
+    """What she'd like it played on, if she says."""
+    import poet
+    page = f"{cue}\n---\nA: Play it on the"
+    rc, raw, _err = await poet.run_micro([
+        str(composer.BIN_PATH), "--model", str(composer.COMPOSER_WEIGHTS), "--seed", page, "--max-lines", "4",
+        "--max-tokens", "24", "--temp", "0.9", "--top-p", "0.92", "--rep-penalty", "1.06", "--rng", str(secrets.randbits(62) or 1)])
+    return studio.named(raw.split("Play it on the", 1)[1]) if not rc and "Play it on the" in raw else None
+
+
 async def write(before: dict[str, Any] | None = None, lately: tuple[str, ...] = ()) -> dict[str, Any] | None:
     cue = secrets.choice([c for c in composer.VALID_CUES if c not in lately] or list(composer.VALID_CUES))
     key = secrets.choice(NEXT_DOOR.get(before["key"], ("G",))) if before else ""
@@ -77,10 +90,11 @@ async def write(before: dict[str, Any] | None = None, lately: tuple[str, ...] = 
         _, again, _ = await _four_bars(cue, key, "|".join(tune[:2]) + "|")
         _, middle, _ = await _four_bars(cue, key, tune[3] + "|")
         tapes = await _tracks(cue, key, {"a": tune, "again": again, "middle": middle})
+        band = studio.lineup(cue, await _asks(cue))
     except (asyncio.TimeoutError, OSError):
         return None
-    return {"cue": cue, "key": key, "a": tune, "again": again, "middle": middle, "tapes": tapes, "said": duet, "mp3": b"",
-            "before": {k: before[k] for k in ("cue", "key", "a", "title")} if before else None}
+    return {"cue": cue, "key": key, "a": tune, "again": again, "middle": middle, "tapes": tapes, "band": band, "said": duet, "mp3": b"",
+            "before": {k: before[k] for k in ("cue", "key", "a", "title", "band")} if before else None}
 
 
 async def _write_next(party: int) -> None:
@@ -88,43 +102,63 @@ async def _write_next(party: int) -> None:
     night = _nights.get(party)
     if not night:
         return
-    r = await write(night["now"], tuple(night["moods"][-3:]))
+    r = None
+    if night["who"] == "explorer" or (datetime.now().hour < SITS_IN_UNTIL and secrets.randbelow(3) == 0):
+        import night_set
+        r = await night_set.write(night["now"])           # its own set, or sitting in at the Ballroom after midnight
+    if not r and night["who"] != "explorer":
+        r = await write(night["now"], tuple(night["moods"][-3:]))
     if r and _nights.get(party) is night:
-        night["made"] += 1
-        r["title"] = f"{r['cue']}, no. {night['made']}"
+        if "title" not in r:
+            night["made"] += 1
+            r["title"] = f"{r['cue']}, no. {night['made']}"
+        if night["who"] != "explorer":
+            r["late"] = bool(night["ends"]) and night["ends"] - time.time() < LATE_S
         night["moods"].append(r["cue"])
         if night["now"]:
             night["next"] = r
         else:
-            night.update(now=r, since=time.time())
+            _put_on(night, r)
 
 
-def playing(party: int) -> dict[str, Any] | None:
+def _put_on(night: dict[str, Any], r: dict[str, Any]) -> None:
+    night.update(now=r, next=None, since=time.time())
+    night["set"].append(r["title"])
+
+
+def playing(party: int, ends: float = 0.0, who: str = "composer", hear: str = "") -> dict[str, Any] | None:
     """What's on. Asking is how she knows somebody's there: with nobody in the room she lets the record run."""
     if not ready():
         return None
-    night = _nights.setdefault(party, {"now": None, "next": None, "since": 0.0, "made": 0, "moods": [], "busy": None})
+    night = _nights.setdefault(party, {"now": None, "next": None, "since": 0.0, "made": 0, "moods": [], "set": [], "ends": 0.0, "busy": None, "who": who})
+    night["ends"] = ends or night["ends"]
     if night["next"] and time.time() - night["since"] >= RECORD_S:
-        night.update(now=night["next"], next=None, since=time.time())
+        _put_on(night, night["next"])
     if not night["next"] and (night["busy"] is None or night["busy"].done()):
         night["busy"] = asyncio.get_running_loop().create_task(_write_next(party))
     r = night["now"]
     if not r:
-        return {"by": "The Little Composer", "note": "She's putting the first record on."}
+        return ({"by": "The Night Explorer", "note": "It's putting the first record on."} if night["who"] == "explorer"
+                else {"by": "The Little Composer", "note": "She's putting the first record on."})
 
     def named(bars: list[str]) -> str:
         return " ".join(NOTES[a] + ("m" if (b - a) % 12 == 3 else "") for a, b, _c in chip.chords(bars, r["key"], r["tapes"]["a"].get("low")))
-    return {"by": "The Little Composer", "record": r["title"], "key": r["key"],
+    old = [what for k, what in (("low", "bass line"), ("answer", "second tune")) if (r["tapes"]["a"].get(k) or {}).get("earlier")]
+    by = r.get("by", "The Little Composer")
+    return {"by": by + (", sitting in" if night["who"] != "explorer" and r.get("by") else ""), "record": r["title"], "key": r["key"], "beats_a_minute": chip.BPM,
+            "played_on": chip.who_plays(r) + (", and the drummer's gone home" if r.get("late") and not r.get("by") else ""),
             **({"mixed_out_of": r["before"]["title"]} if r["before"] else {}),
             "tune": "|" + "|".join(r["a"]) + "|", "under_it": named(r["a"]),
             **{what: studio.written_out(r["tapes"]["a"][k], r["key"]) for k, what in (("low", "her_bass"), ("answer", "her_second_tune")) if r["tapes"]["a"].get(k)},
             "then": "|" + "|".join(r["again"]) + "|", "middle": "|" + "|".join(r["middle"]) + "|",
-            "on_the_sleeve": r["said"], "hear_it": f"GET /api/ballroom/{party}/record (MP3, about a minute)"}
+            **({"off_her_shelf": f"The {' and the '.join(old)} {'are' if len(old) > 1 else 'is'} from an earlier night."} if old else {}),
+            **({"played_tonight": night["set"][-13:-1]} if len(night["set"]) > 1 else {}),
+            **({"on_the_sleeve": r["said"]} if r["said"] else {}), "hear_it": hear or f"GET /api/ballroom/{party}/record (MP3, about a minute)"}
 
 
 def in_a_word(party: int) -> str:
     r = (_nights.get(party) or {}).get("now")
-    return f"{r['title']}, in {r['key']}" if r else ""
+    return f"{r['title']}, in {r['key']}: {chip.who_plays(r)}" if r else ""
 
 
 def _press(r: dict[str, Any]) -> bytes:
@@ -152,5 +186,5 @@ async def record(party: int) -> bytes:
 
 
 def lights_out(keep: set[int]) -> None:
-    for i in [i for i in _nights if i not in keep]:
+    for i in [i for i in _nights if i > 0 and i not in keep]:      # below nought are the Night Explorer's, and it looks after those
         del _nights[i]

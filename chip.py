@@ -16,11 +16,12 @@ RATE, BPM = 32000, 92
 EIGHTH = 60 / BPM / 2
 SWING = 0.10                       # how late the off-beats fall, in eighths
 BELL, HARP, MARIMBA, TINES, BASS, STRINGS, CHOIR, FLUTE, REED, KICK, SNARE, HAT, OPEN, RIM, SHAKER = range(15)
-# mood: lead, up high, pad, broken chords, drums
+# mood: lead, up high, long chords, second tune, drums. Only where a mood starts out: her own lineups are in studio.py
 BANDS = {"clock cycle": (MARIMBA, BELL, STRINGS, HARP, "tick"), "mirror lake": (HARP, BELL, CHOIR, TINES, "soft"),
          "wedding dress": (FLUTE, BELL, STRINGS, HARP, "soft"), "waiting loop": (TINES, BELL, CHOIR, MARIMBA, "loop"),
          "basalt arch": (BELL, FLUTE, CHOIR, HARP, "slow"), "warm aluminum": (REED, TINES, STRINGS, MARIMBA, "loop"),
          "night radio": (REED, BELL, STRINGS, TINES, "tick"), "quiet room": (FLUTE, BELL, CHOIR, HARP, "slow")}
+SOUNDS_LIKE = {BELL: "bells", HARP: "harp", MARIMBA: "marimba", TINES: "tines", STRINGS: "strings", CHOIR: "a choir", FLUTE: "flute", REED: "a reed"}
 SHARPS = {"C": 0, "Am": 0, "G": 1, "Em": 1, "D": 2, "Bm": 2, "A": 3, "F#m": 3, "F": -1, "Dm": -1, "Bb": -2, "Gm": -2}
 STEP = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 NOTE = re.compile(r"(\[[^\]]+\]|[\^_=]?[A-Ga-g][,']*|z)(\d*)")
@@ -44,6 +45,33 @@ def bar_notes(bar: str, key: str) -> list[tuple[int, int, list[int]]]:
             out.append((at, min(long, 8 - at), sorted((_midi(t, key) for t in toks), reverse=True)))
         at += long
     return out
+
+
+def band(r: dict[str, Any]) -> tuple[int, int, int, int, str]:
+    """Who's playing on a record: the lineup it was made with (studio.lineup), or the one a mood starts out with."""
+    return tuple(r.get("band") or BANDS.get(r["cue"], BANDS["mirror lake"]))
+
+
+def who_plays(r: dict[str, Any]) -> str:
+    lead, _high, pad, second, _style = band(r)
+    return f"{SOUNDS_LIKE[lead]} and {SOUNDS_LIKE[second]} over {SOUNDS_LIKE[pad]}"
+
+
+def down_low(bars: list[str], key: str, by: int = 0) -> list[list[tuple[int, int, int]]]:
+    """A bass line where a bass can play it. The whole line moves by octaves together, so the steps stay the ones she wrote."""
+    line = [[(at, long, ms[-1] + by) for at, long, ms in bar_notes(bar, key)] for bar in bars]
+    notes = sorted(m for bar in line for _a, _l, m in bar)
+    if not notes:
+        return line
+    drop = 12 * round((notes[len(notes) // 2] - 42) / 12)
+
+    def reach(m: int) -> int:
+        while m > 57:
+            m -= 12
+        while m < 28:
+            m += 12
+        return m
+    return [[(at, long, reach(m - drop)) for at, long, m in bar] for bar in line]
 
 
 def home(key: str) -> int:
@@ -109,7 +137,7 @@ def _drums(s: Sheet, bar: int, style: str, how: int, last: bool) -> None:
 def record(r: dict[str, Any], before: dict[str, Any] | None = None) -> tuple[str, float, list[dict[str, Any]]]:
     """One record, 24 bars. The first four belong to both: the last tune goes out over the new one's drums and pad."""
     s, key = Sheet(), r["key"]
-    lead, high, pad, broken, style = BANDS.get(r["cue"], BANDS["mirror lake"])
+    lead, high, pad, broken, style = band(r)
     plan = [("in", r["a"]), ("tune", r["a"]), ("again", r["again"]), ("middle", r["middle"]), ("tune", r["a"]), ("out", r["again"])]
     sheet: list[dict[str, Any]] = []
     top, inner = 67, 62
@@ -118,17 +146,17 @@ def record(r: dict[str, Any], before: dict[str, Any] | None = None) -> tuple[str
         tape = tapes.get({"in": "a", "tune": "a", "out": "again"}.get(name, name)) or {}
         low, second = tape.get("low"), tape.get("answer")
         under = chords(four, key, low)
+        deep_line = down_low(low["bars"], low["key"], low["by"]) if low else []
         sheet.append({"part": name, "bars": "|" + "|".join(four) + "|", "chords": under})
         for i, bar in enumerate(four):
             b = part * 4 + i
             root, third, fifth = under[i]
             top, inner = _near(third, top), _near(fifth if abs(_near(fifth, inner) - _near(third, top)) > 1 else root, inner)
             s.play(b, 0, 3, pad, top, 7.7, 30, -30); s.play(b, 0, 4, pad, inner, 7.7, 30, 30)
-            _drums(s, b, style, 1 if name in ("in", "out") and i < 2 else 2, i == 3)
+            _drums(s, b, style, 1 if r.get("late") or (name in ("in", "out") and i < 2) else 2, i == 3 and not r.get("late"))
             if low and not (name == "in" and i < 2):
-                for at, long, ms in bar_notes(low["bars"][i], low["key"]):
-                    m = ms[-1] + low["by"]
-                    s.play(b, at, 6, BASS, (m - 33) % 12 + 33 + (12 if m > 64 else 0), long * .92, 82 if at % 4 == 0 else 68, 0, 0)
+                for at, long, m in deep_line[i]:
+                    s.play(b, at, 6, BASS, m, long * .92, 82 if at % 4 == 0 else 68, 0, 0)
             elif not (name == "in" and i < 2):
                 deep = _near(root, 41)
                 s.play(b, 0, 6, BASS, deep, 2.6, 80, 0, 0)
@@ -154,7 +182,7 @@ def record(r: dict[str, Any], before: dict[str, Any] | None = None) -> tuple[str
                 elif name == "again" or (name == "tune" and part == 4):
                     s.play(b, at, 2, high, ms[0] + (12 if ms[0] < 79 else 0), long * .8, 30, 20)
     if before:                                                   # hand over: the last one's tune, quieter every bar
-        old = BANDS.get(before["cue"], BANDS["mirror lake"])[0]
+        old = band(before)[0]
         for i, bar in enumerate(before["a"]):
             for at, long, ms in bar_notes(bar, before["key"]):
                 s.play(i, at, 1, old, ms[0], long * .95, int(70 - 15 * i), -14)

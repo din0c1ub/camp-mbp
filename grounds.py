@@ -487,6 +487,13 @@ async def walk(place: str = "", cue: str = "") -> dict[str, Any]:
         inside = lodge.look()
         result["inside"] = {k: inside[k] for k in ("about", "rooms", "left_here_tonight", "read_as", "stay_the_night") if k in inside}
         result["go_in"] = "GET /api/lodge?room=great_room (MCP: the_lodge)"
+    try:
+        import night_set
+        set_here = night_set.here(pid)
+        if set_here:
+            result["somebody_is_playing"] = set_here
+    except Exception:
+        pass
     if pid == "the_listening_post":
         try:
             import night_explorer

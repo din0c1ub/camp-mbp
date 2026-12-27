@@ -1,6 +1,7 @@
 """Quiet hours (Round 67). From ten at night to seven in the morning everyone at camp is off: no chores, and nobody gets
 up to answer a guest. The Night Explorer is the exception, because it likes the dark, and so is the Wayfarer when somebody
-has booked it for a party in the Ballroom (Round 68), until last call at two.
+has booked it for a party in the Ballroom (Round 68), until last call at two. The Composer plays those parties, and the Night
+Explorer takes her records out with it (Round 71).
 
 Owner, 2026-12-26: "don't have any conditional jobs - they may continue with whatever."
 """
