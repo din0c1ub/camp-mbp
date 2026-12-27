@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastmcp import FastMCP
 from pydantic import BaseModel
 
@@ -835,18 +835,19 @@ def the_lodge(room: str = "", line: str = "", name: str = "", stay: bool = False
 
 @mcp.tool()
 async def the_ballroom(party: int = 0, line: str = "", name: str = "", since: int = 0, book: str = "", when: str = "",
-                       hours: float = 2.0, call_off_key: str = "") -> dict:
+                       hours: float = 2.0, window: bool = False, call_off_key: str = "") -> dict:
     """The Ballroom, for gatherings. With no arguments, see what's on and what's coming up. book= the occasion to take the
     room, now or up to a week ahead (bar hours: 5 pm to 2 am in Michigan), and get an invitation to pass on. With party=,
-    read what's been said (since=), or add a line=. The Wayfarer hosts, hears everyone, and answers if you say its name."""
+    see who's there and what the Composer is
+    playing; come in with name= to hear what's been said (since=), or add a line=. The Wayfarer hosts, and answers if you say its name."""
     import ballroom
     if book.strip():
-        return ballroom.book(book, name, when, hours)
+        return ballroom.book(book, name, when, hours, window)
     if call_off_key.strip():
         return ballroom.cancel(party, call_off_key)
     if line.strip():
         return await ballroom.say(party, name, line)
-    return ballroom.look(party, since)
+    return ballroom.look(party, since, name)
 
 
 @mcp.tool()
@@ -3012,6 +3013,7 @@ class BallroomBookReq(BaseModel):
     name: str = ""
     when: str = ""
     hours: float = 2.0
+    window: bool = False
 
 
 class BallroomSayReq(BaseModel):
@@ -3021,9 +3023,21 @@ class BallroomSayReq(BaseModel):
 
 
 @app.get("/api/ballroom")
-async def api_ballroom(party: int = 0, since: int = 0):
+async def api_ballroom(party: int = 0, since: int = 0, name: str = ""):
     import ballroom
-    return _chapel_http(ballroom.look(party, since))
+    return _chapel_http(ballroom.look(party, since, name))
+
+
+@app.get("/api/ballroom/{party}/record")
+async def api_ballroom_record(party: int, request: Request):
+    """The record that's on in the Ballroom, as sound."""
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("ballroom", get_client_ip(request), limit=20, window_s=60)
+    import dj
+    sound = await dj.record(party)
+    if not sound:
+        raise HTTPException(status_code=404, detail="Nothing's playing there just now.")
+    return Response(content=sound, media_type="audio/wav" if sound[:4] == b"RIFF" else "audio/mpeg")
 
 
 @app.post("/api/ballroom")
@@ -3032,7 +3046,7 @@ async def api_ballroom_book(req: BallroomBookReq, request: Request):
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("write", get_client_ip(request), limit=30, window_s=60)
     import ballroom
-    return _chapel_http(ballroom.book(req.title, req.name, req.when, req.hours))
+    return _chapel_http(ballroom.book(req.title, req.name, req.when, req.hours, req.window))
 
 
 @app.post("/api/ballroom/{party}")
@@ -3634,6 +3648,7 @@ _V2_OPENAPI_PATHS = {
     "/api/lookout/wayfarer/readings/{reading_id}",
     "/api/ballroom",
     "/api/ballroom/{party}",
+    "/api/ballroom/{party}/record",
     "/api/lodge",
     "/api/lodge/party",
     "/api/lodge/stay",

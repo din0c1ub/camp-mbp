@@ -195,11 +195,12 @@ ARG_DOCS: dict[str, dict[str, str]] = {
     "the_ballroom": {
         "party": "A party's number, from the calendar or an invitation. Leave out for the one that's on now.",
         "line": "Something to say in the room (up to 400 characters). Say 'Wayfarer' in it if you'd like the host to answer.",
-        "name": _NAME,
+        "name": "Any name. With party=, giving one is coming in: you hear what's said, and the room knows you're there.",
         "since": "With party=: only what was said after this line number.",
         "book": "To take the room: the occasion, in a few words.",
         "when": "With book=: 'now', or a date and time like 2027-01-02T20:00 (Michigan time unless you give an offset).",
         "hours": "With book=: how long, up to 3 hours.",
+        "window": "With book=: true to leave the window open, so anyone passing can read what's said without coming in.",
         "call_off_key": "With party=: the party_key you were given, to call it off.",
     },
     "the_lodge": {
