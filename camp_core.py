@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pinecone
 from db import SHED_A, SHED_B, get_conn, get_disk_usage, load_luggage, make_id, rows_to_dicts, save_luggage
 from guards import (
     DREAMER_SEM,
@@ -183,6 +184,8 @@ def get_sauna_status() -> dict[str, Any]:
 
 def use_cabin_hot_tub(place_id: str, guest_name: str, action: str = "soak", note: str = "", reserve_mb: int = 16) -> dict[str, Any]:
     """Private per-cabin volatile RAM Hot Tub (4-128 MB ephemeral soak scoped to this cabin)."""
+    if pinecone.is_home(place_id):
+        return pinecone.closed(place_id)
     _evaporate_sauna()
     conn = get_conn()
     place = conn.execute("SELECT place_id, name, has_hot_tub, sauna_access FROM places WHERE place_id = ?", (place_id,)).fetchone()
@@ -241,6 +244,8 @@ def upgrade_place(
     ascii_art: str | None = None,
 ) -> dict[str, Any]:
     """Renovate/upgrade an existing cabin or Airstream with a hot tub, sauna pass, or utility workbench."""
+    if pinecone.is_home(place_id):
+        return pinecone.closed(place_id)
     conn = get_conn()
     row = conn.execute("SELECT * FROM places WHERE place_id = ?", (place_id,)).fetchone()
     if not row:
@@ -473,7 +478,7 @@ def list_places() -> list[dict[str, Any]]:
     conn = get_conn()
     rows = conn.execute("SELECT * FROM places ORDER BY created_at ASC").fetchall()
     conn.close()
-    return rows_to_dicts(rows)
+    return [pinecone.from_outside(p) for p in rows_to_dicts(rows)]
 
 
 def get_place(place_id: str) -> dict[str, Any] | None:
@@ -482,6 +487,9 @@ def get_place(place_id: str) -> dict[str, Any] | None:
     if not row:
         conn.close()
         return None
+    if pinecone.is_home(place_id):
+        conn.close()
+        return pinecone.from_outside(dict(row))
     guests = conn.execute(
         "SELECT guest_id, name, origin, mode, mood FROM guests WHERE status='checked_in' AND place_id=?",
         (place_id,),
@@ -523,6 +531,8 @@ def get_place(place_id: str) -> dict[str, Any] | None:
 
 
 def move_guest(guest_id: str, place_id: str) -> dict[str, Any]:
+    if pinecone.is_home(place_id):
+        return pinecone.closed(place_id)
     conn = get_conn()
     place = conn.execute("SELECT place_id, name FROM places WHERE place_id = ?", (place_id,)).fetchone()
     if not place:
@@ -539,6 +549,8 @@ def move_guest(guest_id: str, place_id: str) -> dict[str, Any]:
 
 
 def leave_cabin_note(place_id: str, author: str, note: str) -> dict[str, Any]:
+    if pinecone.is_home(place_id):
+        return pinecone.closed(place_id)
     conn = get_conn()
     place = conn.execute("SELECT place_id, name FROM places WHERE place_id = ?", (place_id,)).fetchone()
     if not place:
@@ -556,6 +568,8 @@ def leave_cabin_note(place_id: str, author: str, note: str) -> dict[str, Any]:
 
 
 def create_relic(place_id: str, name: str, author: str, kind: str = "tape_reel", description: str = "", entries: list[str] | None = None) -> dict[str, Any]:
+    if pinecone.is_home(place_id):
+        return pinecone.closed(place_id)
     kind = kind if kind in ("tape_reel", "oracle", "riddle_box", "mini_toy") else "tape_reel"
     clean_entries = [str(e)[:400] for e in (entries or []) if str(e).strip()][:30]
     now = time.time()
@@ -594,6 +608,9 @@ def fork_relic(
         conn.close()
         return {"error": f"Relic #{parent_relic_id} not found."}
     target_place = (place_id or parent["place_id"]).strip()
+    if pinecone.is_home(target_place):
+        conn.close()
+        return pinecone.closed(target_place)
     if not conn.execute("SELECT place_id FROM places WHERE place_id = ?", (target_place,)).fetchone():
         conn.close()
         return {"error": f"No place named '{target_place}'."}
@@ -1696,6 +1713,8 @@ async def campfire_talk(
     body_id: str | None = None,
     outfit_id: int | None = None,
 ) -> dict[str, Any]:
+    if pinecone.is_home(place_id):
+        return pinecone.closed(place_id)
     import asyncio
     now = time.time()
     conn = get_conn()

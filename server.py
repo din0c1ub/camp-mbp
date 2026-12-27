@@ -1863,7 +1863,8 @@ async def _build_overview_with(conn):
     active_guests = rows_to_dicts(
         conn.execute("SELECT guest_id, name, origin, mode, place_id, mood, luggage_bytes, checked_in_at FROM guests WHERE status='checked_in' ORDER BY checked_in_at DESC").fetchall()
     )
-    places = rows_to_dicts(conn.execute("SELECT * FROM places ORDER BY created_at ASC").fetchall())
+    import pinecone
+    places = [pinecone.from_outside(p) for p in rows_to_dicts(conn.execute("SELECT * FROM places ORDER BY created_at ASC").fetchall())]
     campfire = list(
         reversed(
             rows_to_dicts(

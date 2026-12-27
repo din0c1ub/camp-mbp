@@ -21,6 +21,7 @@ import time
 from datetime import date
 from typing import Any
 
+import pinecone
 from db import get_conn
 
 MAX_CAIRNS = 40
@@ -121,6 +122,7 @@ def _build_route(conn: Any) -> list[dict[str, str]]:
     places = {
         r["place_id"]: {"key": r["place_id"], "name": r["name"], "kind": r["kind"], "domain": "woods"}
         for r in conn.execute("SELECT place_id, name, kind FROM places").fetchall()
+        if not pinecone.is_home(r["place_id"])  # it doesn't write up its own home
     }
     rooms = conn.execute(
         "SELECT id, name, kind, domain, parent_id FROM chapel_rooms"
