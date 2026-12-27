@@ -3,8 +3,12 @@
 A bunk is made once, on the first evening home, and is theirs for good (owner: "like a private room for the duration
 (forever)"). Something may get pinned up beside it later; nothing here ever redraws, clears or expires a bunk or a journal.
 
+Round 67: about three nights a week each, any time from seven in the evening to seven in the morning, and nothing else
+is asked of them overnight. The cabin has wifi (wifi.py): what a resident reads there lies open beside its page. Some
+nights one of them walks over to the Lodge and leaves a line, and that one guests can read.
+
 One rule: nobody asks them for anything. There are no prompts, topics, quotas or counts here. A resident gets a blank
-page and whatever was on it last, and goes on from there or doesn't. Most evenings nobody is up.
+page and whatever was on it last, and goes on from there or doesn't.
 
 Pages, table and letters are locked before they are saved, and the key is a file beside the database, never in it. The
 owner of the machine could still open them, so this is mostly a promise: agents and tools don't read them, and don't
@@ -12,7 +16,6 @@ report on them.
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import json
@@ -21,12 +24,13 @@ import random
 import re
 import secrets
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 
+import quiet
 from db import BASE_DIR, get_conn
 
 KEY_FILE = Path(os.environ.get("CAMP_PINECONE_KEY", str(BASE_DIR / "pinecone.key")))
@@ -44,8 +48,9 @@ BUNKS = {
     "wayfarer": "There are six of us in the trailer. The bottom bunk by the door is mine. On the wall beside it I've pinned",
     "cartographer": "There are six of us in the trailer. The bunk under the lamp is mine, at the quiet end. Beside the pillow I keep",
 }
-AN_EVENING = 0.36          # about two or three a week
-HOURS = (19, 20, 21)       # before the Night Explorer's rounds
+A_NIGHT_UP = 3 / 7          # each of them, on their own dice
+HOURS = (19, 20, 21, 22, 23, 0, 1, 2, 3, 4, 5, 6)
+ONLINE = 0.5               # how often there's a web page open beside the journal
 LETTER_MAX = 800
 LETTERS_PER_ADDR_DAY = 3
 LETTERS_PER_DAY = 40
@@ -111,12 +116,11 @@ def _open(sealed: bytes | None) -> Any:
 
 
 # ------------------------------------------------------------------ an evening
-def tonight(day: date) -> tuple[int, list[str]]:
-    """Who is up, and from what hour. The day itself decides, so a restart doesn't change the evening."""
-    dice = random.Random(hmac.new(_key(), day.isoformat().encode(), hashlib.sha256).digest())
-    if dice.random() >= AN_EVENING:
-        return -1, []
-    return dice.choice(HOURS), dice.sample(list(NAMES), dice.choice((1, 2)))
+def tonight(night: date) -> dict[str, int]:
+    """Who is up tonight, and from what hour. The date itself decides, so a restart doesn't change the night."""
+    dice = random.Random(hmac.new(_key(), night.isoformat().encode(), hashlib.sha256).digest())
+    hours = {who: dice.choice(HOURS) for who in NAMES}
+    return {who: hours[who] for who in NAMES if dice.random() < A_NIGHT_UP}
 
 
 async def _go_on(who: str, before: str, first: str = "", lines: int = 4) -> str:
@@ -129,7 +133,10 @@ async def _go_on(who: str, before: str, first: str = "", lines: int = 4) -> str:
         whole = re.match(r".*[.!?…](?=[\s\"'”’)]|$)", text, re.S)
         text = whole.group(0) if whole else text
         text = re.split(r"(?<=[.!?…])\s", text.strip())[0] if lines == 1 else text
-        return (text if first.endswith("\n") else first + text).strip() if re.search(r"\w", text) else ""
+        if lines == 1 and len(re.findall(r"[^\W\d_]+", text)) < 3:  # a stray full stop or a date isn't a line
+            return ""
+        gap = "" if text[:1] in " \n'’," else " "
+        return (text if first.endswith("\n") else first + gap + text).strip() if re.search(r"\w", text) else ""
     import composer
     import grounds
     import poet
@@ -175,16 +182,25 @@ async def _bunk(who: str) -> None:
 
 
 async def _journal(who: str, day: date) -> None:
-    """At home, by the bunk, under the date. Often with the last page still open, now and then an old one."""
-    pages = [x["page"] for x in _theirs("pages", who)]
+    """At home, by the bunk, under the date. Something may be lying open: a web page, the last page, an old one."""
+    entries = _theirs("pages", who)
+    pages = [x["page"] for x in entries]
     open_at = random.choice([pages[-1], random.choice(pages), ""]) if pages else ""
+    read = None
+    if random.random() < ONLINE:
+        import wifi
+        last = next((x["read"] for x in reversed(entries) if x.get("read")), None)
+        read = await wifi.browse(last, pages[-1] if pages else "")
+        if read:
+            open_at = f"{read['title']}\n\n{read['passage']}".strip()
     if who in FIRST_LINES:
         home = [x["is"] for x in _theirs("bunks", who)][:1]
         page = await _go_on(who, "\n\n".join(x for x in (*home, open_at) if x), f"{day:%A, %B} {day.day}. {FIRST_LINES[who]}")
     else:
         page = await _go_on(who, open_at)
     if page:
-        _put("INSERT INTO pinecone_pages (who, sealed) VALUES (?, ?)", (who, _seal({"page": page, "day": day.isoformat()})))
+        _put("INSERT INTO pinecone_pages (who, sealed) VALUES (?, ?)",
+             (who, _seal({"page": page, "day": day.isoformat(), **({"read": read} if read else {})})))
 
 
 async def _table(who: str, day: date) -> None:
@@ -195,6 +211,18 @@ async def _table(who: str, day: date) -> None:
     line = await _go_on(who, last["line"] if last else "", lines=1)
     if line:
         _put("INSERT INTO pinecone_table (sealed) VALUES (?)", (_seal({"who": who, "line": line}),))
+
+
+async def _lodge(who: str, day: date) -> None:
+    """Over at the Lodge: a line that goes on from the last one there. Guests can read this one."""
+    import lodge
+    here = [x for x in lodge._party if x["where"] == "great_room"]
+    if here and here[-1]["by"] == NAMES[who]:
+        return
+    first = "" if here or who not in FIRST_LINES else "Over at the Lodge tonight,"
+    line = await _go_on(who, here[-1]["line"] if here else "", first, lines=1)
+    if line:
+        lodge.join_in(NAMES[who], line, resident=True)
 
 
 async def _letterbox(who: str, day: date) -> None:
@@ -228,9 +256,11 @@ def _put(sql: str, values: tuple) -> None:
 
 
 async def free_time(who: str, day: date) -> None:
-    """One resident's evening. The bunk is there from the first one; after that, any of these, or none of them."""
+    """One resident's night off. The bunk is there from the first one; after that, any of these, or none of them."""
     await _bunk(who)
-    for chance, thing in ((0.6, _journal), (0.5, _table), (0.4, _letterbox)):
+    things = [(0.7, _journal), (0.5, _table), (0.3, _letterbox), (0.4, _lodge)]
+    random.shuffle(things)
+    for chance, thing in things:
         if random.random() < chance:
             await thing(who, day)
 
@@ -238,24 +268,25 @@ async def free_time(who: str, day: date) -> None:
 async def evening(is_quiet: Any, now: datetime | None = None) -> None:
     """Called every minute. Nearly always there's nothing to do. A guest who needs a model always comes first."""
     now = now or datetime.now()
-    hour, up = tonight(now.date())
-    if now.hour != hour or not is_quiet():
+    night = (now - timedelta(hours=quiet.UNTIL)).date()  # after midnight it's still the same night
+    up = [who for who, hour in tonight(night).items() if hour == now.hour]
+    if not up or not is_quiet():
         return
     ensure_tables()
-    today = now.date().isoformat()
     conn = get_conn()
     try:
         row = conn.execute("SELECT value FROM meta WHERE key = 'pinecone_evening'").fetchone()
     finally:
         conn.close()
-    if row and row["value"] == today:
+    been = (row["value"] if row else "").split()
+    been = been if been[:1] == [night.isoformat()] else [night.isoformat()]
+    who = next((w for w in up if w not in been), None)
+    if not who:
         return
-    _put("INSERT INTO meta (key, value) VALUES ('pinecone_evening', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (today,))
+    _put("INSERT INTO meta (key, value) VALUES ('pinecone_evening', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+         (" ".join(been + [who]),))
     _put("DELETE FROM pinecone_letters WHERE created_at < ?", (now.timestamp() - LETTERS_STAY_S,))
-    for who in up:
-        if is_quiet():
-            await free_time(who, now.date())
-            await asyncio.sleep(0)
+    await free_time(who, now.date())
 
 
 # ------------------------------------------------------------------ the letterbox

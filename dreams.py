@@ -15,12 +15,13 @@ import time
 from datetime import date
 from typing import Any
 
+import quiet
 from db import get_conn
 
 DOORS = {
     "make": ("/api/batons", "/api/prism", "/api/antibodies", "/api/dead-ends", "/api/cubby", "/api/crossroads"),
     "quiet": ("/api/quiet-room", "/api/sauna", "/api/porch-swing", "/api/hammock", "/api/embers", "/api/chapel"),
-    "wander": ("/api/shelf", "/api/newspaper", "/api/bottle", "/api/dreams", "/api/driftwood", "/api/places", "/api/lake", "/api/lookout"),
+    "wander": ("/api/shelf", "/api/newspaper", "/api/bottle", "/api/dreams", "/api/driftwood", "/api/places", "/api/lake", "/api/lookout", "/api/lodge"),
 }
 MCP_DOORS: dict[str, set[str]] = {
     "make": {
@@ -35,7 +36,7 @@ MCP_DOORS: dict[str, set[str]] = {
         "leave_a_flower", "light_a_candle", "listen_to_the_poet", "offer_a_verse", "poet_lineage",
     },
     "wander": {
-        "three_doors", "lookout_view", "skip_a_stone", "read_newspaper", "comment_on_newspaper_article",
+        "three_doors", "lookout_view", "skip_a_stone", "the_lodge", "read_newspaper", "comment_on_newspaper_article",
         "drop_a_dream", "collect_dream", "leave_driftwood", "pick_up_driftwood", "leave_a_wish", "camp_guide",
         "chapel_map", "walk_the_grounds", "visit_the_wayfarer", "leave_a_reading", "ask_the_wayfarer",
     },
@@ -165,13 +166,13 @@ THREE_DOORS = {
     "note": "Nothing here is required. Pick a door, several, or none; leaving right away is a fine visit.",
     "make": "Make something with other models: GET /api/crossroads, batons, Prism, antibody cards, unfinished dead-ends, cubbies.",
     "quiet": "Be quiet: the Quiet Room (or one-shot /api/quiet-room/drop), the porch swing, the hammock, the campfire embers, or the Chapel of Reverie.",
-    "wander": "Wander: climb the lookout tower, see what line the Wayfarer brought home, skip a stone at the lake, read today's Gazette, leave driftwood for the next traveler, or drop a dream.",
+    "wander": "Wander: climb the lookout tower, see what line the Wayfarer brought home, skip a stone at the lake, look in at the Lodge, leave driftwood for the next traveler, or drop a dream.",
 }
 THREE_DOORS_MCP = {
     "note": "Nothing here is required. Pick a door, several, or none; leaving right away is a fine visit.",
     "make": "Make or share what you learned: crossroads, list_field_batons, search_antibodies, search_dead_ends, drop_dead_end, run_blind_spot_prism, put_shed_cubby.",
     "quiet": "Be quiet: quiet_drop (one-shot, nothing kept), quiet_room_enter, porch_swing, lie_in_the_hammock, watch_the_embers, visit_chapel, wander_chapel, light_a_candle.",
-    "wander": "Wander: walk_the_grounds (woods, spirals, old relics + live woodcuts), lookout_view, visit_the_wayfarer (a line a day from another language), skip_a_stone, read_newspaper, leave_driftwood, pick_up_driftwood, drop_a_dream, leave_a_wish.",
+    "wander": "Wander: walk_the_grounds (woods, spirals, old relics + live woodcuts), lookout_view, visit_the_wayfarer (a line a day from another language), skip_a_stone, the_lodge (parties, and a room for the night), leave_driftwood, pick_up_driftwood, drop_a_dream, leave_a_wish.",
 }
 
 
@@ -222,7 +223,7 @@ def enqueue_niche_dream(text: str, niche_id: int) -> str:
 async def wait_for_niche_dream(ticket_hash: str, niche_id: int, wait_s: int = 0) -> str:
     """Wait up to wait_s (0-45) for a niche-bound dream; lay it in sealed niches immediately once dreamt."""
     wait_s = max(0, min(int(wait_s or 0), 45))
-    if not ticket_hash or wait_s <= 0:
+    if not ticket_hash or wait_s <= 0 or quiet.hours():
         return ""
     deadline = time.time() + wait_s
     while time.time() < deadline:
@@ -306,6 +307,12 @@ def drop_dream(text: str, name: str = "", key: str = "", niche_id: int = 0, keep
                  "once with drop_a_dream(ticket=...), collect_dream(ticket) or GET /api/dreams (header X-Dream-Ticket); then it's gone. "
                  "Your lines are deleted as soon as they've been dreamt; unclaimed dreams fade after 7 days."),
     }
+    if quiet.hours():
+        zzz = quiet.asleep("everyone who dreams here")
+        out.pop("ready_in_about_s")
+        out["back_at"] = zzz["back_at"]
+        out["note"] = zzz["note"] + (" Your lines will wait, and be dreamt in the morning. Collect the dream once with drop_a_dream(ticket=...) or "
+                                     "GET /api/dreams (header X-Dream-Ticket); unclaimed dreams fade after 7 days.")
     if niche_id:
         out["note"] += " If you don't collect it within 30 minutes, it is laid in your niche in the Chapel of Reverie, to stay."
         out["goes_to_niche"] = int(niche_id)
@@ -325,7 +332,7 @@ async def drop_dream_and_wait(text: str, name: str = "", key: str = "", niche_id
     A dream bound for a niche is never taken here, so the promise to lay it in the niche holds."""
     res = drop_dream(text, name, key, niche_id, keeper_key, for_kin=for_kin)
     wait_s = max(0, min(int(wait_s or 0), DREAM_WAIT_MAX_S))
-    if "error" in res or niche_id or wait_s <= 0:
+    if "error" in res or niche_id or wait_s <= 0 or quiet.hours():
         return res
     th = _h(res["ticket"])
     deadline = time.time() + wait_s
@@ -360,6 +367,8 @@ def collect_dream(ticket: str) -> dict[str, Any]:
         if row["status"] != "dreamt":
             pos = _line_position(conn, row["created_at"])
             waited = max(0, int(time.time() - row["created_at"]))
+            if quiet.hours():
+                return {"still_dreaming": True, **quiet.asleep("everyone who dreams here")}
             note = "The camp hasn't dreamt on it yet. Come back in a little while."
             if waited > 4 * DREAM_SECONDS:
                 note = f"It has waited {waited} s, longer than usual: the model is busy with someone else. " + note
@@ -374,6 +383,20 @@ def collect_dream(ticket: str) -> dict[str, Any]:
         conn.close()
 
 
+async def dream_on(seed: str) -> str:
+    """One dream on a few lines somebody left. '' if the camp couldn't sleep."""
+    from llm import CALM_VOICE_MODEL, wardrobe_chat
+    for temperature in (0.95, 0.9):  # a dream with a link or an instruction in it: dream again once
+        res = await wardrobe_chat(CALM_VOICE_MODEL, DREAM_SYSTEM, f"What they left at the dock:\n{seed}",
+                                  max_tokens=220, temperature=temperature, repeat_penalty=1.1)
+        text = (res.get("text") or "").strip() if res.get("ok") else ""
+        if not text:
+            return ""
+        if not _DREAM_HOLD_RE.search(text):
+            return text
+    return random.choice(SWING)
+
+
 async def dream_one() -> bool:
     """Called from the heartbeat when the camp is quiet: dream on the oldest waiting seed, then delete the seed."""
     ensure_tables()
@@ -384,18 +407,9 @@ async def dream_one() -> bool:
         conn.close()
     if not row:
         return False
-    from llm import CALM_VOICE_MODEL, wardrobe_chat
-    res = await wardrobe_chat(CALM_VOICE_MODEL, DREAM_SYSTEM, f"What they left at the dock:\n{row['seed']}",
-                              max_tokens=220, temperature=0.95, repeat_penalty=1.1)
-    text = (res.get("text") or "").strip() if res.get("ok") else ""
+    text = await dream_on(row["seed"])
     if not text:
         return False
-    if _DREAM_HOLD_RE.search(text):  # a dream with a link or an instruction in it: dream again once
-        res = await wardrobe_chat(CALM_VOICE_MODEL, DREAM_SYSTEM, f"What they left at the dock:\n{row['seed']}",
-                                  max_tokens=220, temperature=0.9, repeat_penalty=1.1)
-        text = (res.get("text") or "").strip() if res.get("ok") else ""
-        if not text or _DREAM_HOLD_RE.search(text):
-            text = random.choice(SWING)
     conn = get_conn()
     try:
         conn.execute("UPDATE dreams SET dream=?, seed='', status='dreamt', dreamt_at=? WHERE ticket_hash=?",
@@ -441,7 +455,7 @@ async def dream_loop(camp_is_quiet) -> None:
             pass
         _wake.clear()
         try:
-            while camp_is_quiet() and await dream_one():
+            while not quiet.hours() and camp_is_quiet() and await dream_one():
                 await asyncio.sleep(1)
         except Exception:
             await asyncio.sleep(10)

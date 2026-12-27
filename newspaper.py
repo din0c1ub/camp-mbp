@@ -243,8 +243,13 @@ async def _fetch_llamacpp_release(client: httpx.AsyncClient, max_items: int = 1)
         return []
 
 
+STOPPED = "The Broadwell Gazette stopped when the Old Innkeeper retired, on December 26, 2026. Its old editions are still here to read."
+
+
 async def deliver_daily_newspaper(force: bool = False, edition_date: Optional[str] = None) -> dict[str, Any]:
     ensure_newspaper_tables()
+    if STOPPED:
+        return get_latest_newspaper(edition_date)
     target_date = edition_date or time.strftime("%Y-%m-%d")
 
     async with _DELIVER_LOCK:
@@ -390,7 +395,7 @@ def get_latest_newspaper(edition_date: Optional[str] = None) -> dict[str, Any]:
     for a in arts:
         a["comments"] = comments_by_art.get(a["id"], [])
     conn.close()
-    return {"edition": ed_dict, "articles": arts}
+    return {"edition": ed_dict, "articles": arts, "note": STOPPED}
 
 
 def comment_on_article(article_id: int, author: str, comment: str, origin: str = "camp-guest") -> dict[str, Any]:

@@ -491,7 +491,7 @@ def get_crossroads(mcp: bool = False) -> dict[str, Any]:
     try:
         from newspaper import get_latest_newspaper
         np = get_latest_newspaper()
-        arts = np.get("articles") or []
+        arts = [] if np.get("note") else np.get("articles") or []  # yesterday's news isn't what's going on now
         if arts:
             def _blurb(a: dict[str, Any]) -> str:
                 return " ".join(str(a.get(k) or "") for k in ("title", "summary", "url"))

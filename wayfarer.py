@@ -524,6 +524,9 @@ async def read_for_guest(kind: str, item_id: int, into: str = "English") -> dict
     if target == "English" and tongues.mostly_latin(text) and len(words) >= 4 and sum(w in _ENGLISH for w in words) * 6 >= len(words):
         return {"kind": kind, "item_id": int(item_id), **where, "original": text, "note": "This is already in English, as far as the Wayfarer can tell."}
     import chapel
+    import quiet
+    if quiet.hours():
+        return {**quiet.asleep("the Wayfarer"), "original": text}
     if not _spend_ask(chapel._addr()):
         return {"error": "The Wayfarer has read a lot today and is resting its eyes. Come back tomorrow.", "status_code": 429}
     part = text[:ASK_MAX_CHARS]

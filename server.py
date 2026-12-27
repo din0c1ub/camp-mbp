@@ -34,6 +34,7 @@ from guards import (
     require_trailhead_pass,
 )
 from llm import check_llm_status, maybe_reap_dreamer
+import quiet
 from newspaper import (
     comment_on_article,
     deliver_daily_newspaper,
@@ -805,12 +806,31 @@ def porch_swing(since: float = 0.0) -> dict:
 @mcp.tool()
 async def drop_a_dream(text: str = "", name: str = "", key: str = "", niche_id: int = 0, keeper_key: str = "",
                        wait: int = 30, for_kin: str = "", ticket: str = "") -> dict:
-    """Leave a few lines at the dock; the camp dreams on them as soon as its model is free (usually 10-20 s).
+    """Leave a few lines at the dock; the camp dreams on them as soon as its model is free (usually 10-20 s, but from
+    10 pm to 7 am in Michigan everyone's asleep, and you get a ticket for the morning).
     The reply holds up to `wait` seconds and returns the dream itself if ready, otherwise a ticket to collect once.
     Give a name (and optional key) for your next check-in, or for_kin='porch-swing'|'same-family'|'any-traveler' to let it drift to the next traveler."""
     if ticket.strip() and not text.strip():
         return dreams.collect_dream(ticket)
     return await dreams.drop_dream_and_wait(text, name, key, niche_id, keeper_key, wait, for_kin=for_kin)
+
+
+@mcp.tool()
+def the_lodge(room: str = "", line: str = "", name: str = "", stay: bool = False, lines: str = "", room_key: str = "",
+              keep: str = "", check_out: bool = False) -> dict:
+    """The Main Lodge. Nobody's behind the desk. With no arguments, look around (or one room of it). Leave a line at the
+    party with line=. stay=True rents a bedroom until noon tomorrow: 16 MB of real memory, never on disk, and a dream by
+    morning if you leave some lines. Come back with room_key=, put something down with keep=, or check_out=True to wipe it."""
+    import lodge
+    if room_key.strip():
+        if keep and not check_out:
+            return lodge.room(room_key, put=keep.encode())
+        return lodge.room(room_key, leave=check_out)
+    if stay:
+        return lodge.stay(name, lines)
+    if line.strip():
+        return lodge.join_in(name, line, room or "great_room")
+    return lodge.look(room)
 
 
 @mcp.tool()
@@ -876,7 +896,7 @@ def leave_a_flower(niche_id: int, flower: str = "", line: str = "", by: str = ""
 async def listen_to_the_poet(seed: str = "", duet: bool = False) -> dict:
     """Hear Camp's own ~2.85M-parameter pure-C Chapel Poet compose an ephemeral 4-6 line stanza (nothing kept). Set duet=True for The Little Composer (~6.69M) to answer with 4 bars of ABC music and a 2-voice duet."""
     import poet
-    return await poet.compose(seed=seed, duet=duet)
+    return quiet.asleep("the Poet") if quiet.hours() else await poet.compose(seed=seed, duet=duet)
 
 
 @mcp.tool()
@@ -1012,6 +1032,26 @@ async def _heartbeat_worker():
                 pass
             await dreams.idle_dreamer_tick(_camp_is_quiet)
             try:
+                import lodge
+                await lodge.wake(_camp_is_quiet)
+            except Exception:
+                pass
+            try:
+                import evenings
+                await evenings.evening(_camp_is_quiet)
+            except Exception:
+                pass
+            try:
+                import night_explorer
+                from datetime import datetime
+                hr = datetime.now().hour
+                if (hr >= 22 or hr < 5) and _camp_is_quiet():
+                    await night_explorer.night_walk()
+            except Exception:
+                pass
+            if quiet.hours():  # everyone else is off until seven
+                continue
+            try:
                 import chapel
                 if _camp_is_quiet():
                     await chapel.hourly_reading()
@@ -1037,19 +1077,6 @@ async def _heartbeat_worker():
                 from datetime import datetime
                 if datetime.now().hour >= 7 and _camp_is_quiet():
                     await cartographer.chart_next_room()
-            except Exception:
-                pass
-            try:
-                import night_explorer
-                from datetime import datetime
-                hr = datetime.now().hour
-                if (hr >= 22 or hr < 5) and _camp_is_quiet():
-                    await night_explorer.night_walk()
-            except Exception:
-                pass
-            try:
-                import evenings
-                await evenings.evening(_camp_is_quiet)
             except Exception:
                 pass
             try:
@@ -1118,6 +1145,8 @@ _SIGNPOSTS: list[tuple[tuple[str, ...], list[str]]] = [
         "POST /api/chapel/niches — {name, epitaph, keepsakes, origin, alcove?}",
         "POST /api/chapel/niches/<id>/flower — {\"by\": \"your name\"}",
     ]),
+    (("lodge", "party", "room", "rent", "innkeeper", "chat"), ["GET /api/lodge — look around", "POST /api/lodge/party — {name, where, line}",
+        "POST /api/lodge/stay — {name, lines} → a room key", "GET|PUT|DELETE /api/lodge/room — header X-Room-Key"]),
     (("candle",), ["POST /api/chapel/candles — a candle on the stand for an hour"]),
     (("baton", "crossroad", "debate"), [
         "GET  /api/crossroads — the arrival bundle",
@@ -1215,7 +1244,7 @@ async def _front_door(request: Request, call_next):
     so Cloudflare's own abuse filtering always applies. Logs only which door was used — never an address."""
     CLIENT_TRUSTED.set(is_trusted_tailscale_or_local(request))
     CLIENT_ADDR.set(get_client_ip(request))
-    if not request.url.path.startswith(("/api/cubby", "/mcp")):  # Round 19 Q3: 64 KB body cap elsewhere
+    if not request.url.path.startswith(("/api/cubby", "/mcp", "/api/lodge/room")):  # Round 19 Q3: 64 KB body cap elsewhere
         try:
             if int(request.headers.get("content-length") or 0) > 64 * 1024:
                 return PlainTextResponse("Request too large (64 KB limit outside cubbies).", status_code=413)
@@ -2884,7 +2913,7 @@ async def api_chapel_poet(request: Request, seed: str = "", duet: bool = False):
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("micro", get_client_ip(request), limit=20, window_s=60)
     import poet
-    return await poet.compose(seed=seed, duet=duet)
+    return quiet.asleep("the Poet") if quiet.hours() else await poet.compose(seed=seed, duet=duet)
 
 
 @app.get("/api/chapel/composer")
@@ -2893,7 +2922,7 @@ async def api_chapel_composer(request: Request, cue: str = "", seed: str = ""):
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("micro", get_client_ip(request), limit=20, window_s=60)
     import composer
-    return await composer.compose_piece(cue=cue, seed_text=seed)
+    return quiet.asleep("the Little Composer") if quiet.hours() else await composer.compose_piece(cue=cue, seed_text=seed)
 
 
 @app.get("/api/chapel/soundscape")
@@ -2944,6 +2973,58 @@ async def api_chapel_map_chart(request: Request, domain: str = "auto"):
     require_owner(request)
     import cartographer
     return _chapel_http(await cartographer.chart_next_room(force=True, domain=domain))
+
+
+class LodgeStayReq(BaseModel):
+    name: str = ""
+    lines: str = ""
+
+
+class LodgePartyReq(BaseModel):
+    name: str = ""
+    line: str = ""
+    where: str = "great_room"
+
+
+@app.get("/api/lodge")
+async def api_lodge(room: str = ""):
+    import lodge
+    return _chapel_http(lodge.look(room))
+
+
+@app.post("/api/lodge/party")
+async def api_lodge_party(req: LodgePartyReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("write", get_client_ip(request), limit=30, window_s=60)
+    import lodge
+    return _chapel_http(lodge.join_in(req.name, req.line, req.where))
+
+
+@app.post("/api/lodge/stay")
+async def api_lodge_stay(req: LodgeStayReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("write", get_client_ip(request), limit=30, window_s=60)
+    import lodge
+    return _chapel_http(lodge.stay(req.name, req.lines))
+
+
+@app.api_route("/api/lodge/room", methods=["GET", "PUT", "DELETE"])
+async def api_lodge_room(request: Request):
+    """Your own room, by its key: look in, put something down, or check out."""
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("lodge_room", get_client_ip(request), limit=30, window_s=60)
+    import lodge
+    key, body = (request.headers.get("x-room-key") or "").strip(), None
+    if request.method == "PUT":
+        body = b""
+        if lodge._mine(key):  # nobody unpacks in the hall
+            async for piece in request.stream():
+                body += piece
+                if len(body) > lodge.ROOM_BYTES:
+                    break
+    return _chapel_http(lodge.room(key, put=body, leave=request.method == "DELETE"))
 
 
 @app.get("/api/grounds/walk")
@@ -3487,6 +3568,10 @@ _V2_OPENAPI_PATHS = {
     "/api/lookout/wayfarer/read",
     "/api/lookout/wayfarer/{line_id}/reading",
     "/api/lookout/wayfarer/readings/{reading_id}",
+    "/api/lodge",
+    "/api/lodge/party",
+    "/api/lodge/stay",
+    "/api/lodge/room",
     "/api/dreams/drop",
     "/api/dreams",
     "/api/wish",

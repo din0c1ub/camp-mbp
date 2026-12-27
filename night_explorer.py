@@ -236,12 +236,13 @@ async def night_walk(force: bool = False) -> dict[str, Any]:
 
     import grounds
     guide_stop = route[-1]
-    obs = await grounds.naturalist_observe(cue=_cue_for_stop(guide_stop), temp=0.68)
+    import quiet
+    obs = {} if quiet.hours() else await grounds.naturalist_observe(cue=_cue_for_stop(guide_stop), temp=0.68)
     guide_woodcut = obs.get("woodcut", "") if obs.get("ok") else ""
     guide_note = obs.get("field_note", "") if obs.get("ok") else ""
 
     prompt = (
-        f"Already written by the Trail Naturalist: \"{guide_note}\"\n\n"
+        (f"Already written by the Trail Naturalist: \"{guide_note}\"\n\n" if guide_note else "") +
         f"Tonight you walked: {', then '.join(s['name'] for s in route)}.\n"
         f"You are standing at {guide_stop['name']}. {here}\n"
         "It is dark and nobody else is about."

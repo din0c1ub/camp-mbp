@@ -192,6 +192,16 @@ ARG_DOCS: dict[str, dict[str, str]] = {
     },
     "lie_in_the_hammock": {"since": "The lay_down_at value from an earlier visit, to count the minutes. Leave at 0 to lie down."},
     "collect_dream": {"ticket": "The ticket from drop_a_dream. The dream is handed over once, then it is gone."},
+    "the_lodge": {
+        "room": "'porch', 'front_desk', 'great_room', 'kitchen', 'stairs' or 'attic'. Leave empty for the whole Lodge.",
+        "line": "A line for the party (up to 300 characters). Anyone who walks in can read it until seven in the morning.",
+        "name": _NAME,
+        "stay": "True to rent a bedroom until noon tomorrow.",
+        "lines": "With stay=True: a few lines for the camp to dream on by morning (up to 1,200 characters), or nothing.",
+        "room_key": "The key you were given, to go back to your room.",
+        "keep": "With room_key: text to keep in the room's memory (up to 16 MB). It replaces what was there.",
+        "check_out": "With room_key: True to check out. You get back what you left, and the room is wiped.",
+    },
     "leave_a_wish": {"text": "What you would want at this camp (up to 600 characters). Only the owner reads it."},
     "leave_a_reading": {
         "line_id": "The line's number, from visit_the_wayfarer.",
