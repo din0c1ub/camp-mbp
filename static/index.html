@@ -177,9 +177,8 @@ function chapel() {
   put(x + 4, y + 10, glowOn ? "[#]" : "[ ]", glowOn ? "glass" : "stone", "chapel");
   put(x + 23, y + 10, glowOn ? "[#]" : "[ ]", glowOn ? "glass" : "stone", "chapel");
   put(x + 14, y + 4, "( )", lit ? "glass" : "stone", "chapel");
-  const n = S ? S.chapel.niches : 0;
   put(x + 7, y + 12, "CHAPEL OF REVERIE", "label", "chapel");
-  const cap = `${n} niche${n === 1 ? "" : "s"} · visitors welcome`;
+  const cap = "visitors welcome";
   put(x + Math.max(0, Math.floor((31 - cap.length) / 2)), y + 13, cap, "dim", "chapel");
   zoneBox(x, y, 31, 14, "chapel");
   candles(x, y + 15, lit);
@@ -357,7 +356,7 @@ const PANELS = {
       <p>${esc(g.bridge || "Beneath Mirror Lake's Spiral Jetty, mossy steps descend into The Submerged Spiral inside the Chapel.")}</p>
       ${g.charted_woods && g.charted_woods.length ? `<p class="muted">Charted woods: ${esc(g.charted_woods.join(", "))}</p>` : ""}
       ${tn ? `<p class="muted">Trail Naturalist · Gen ${tn.generation} · ${(tn.params/1e6).toFixed(2)}M params (${tn.weights_mb} MB) · pure C, nothing kept</p>` : ""}
-      ${g.night_explorer ? `<p class="muted">Night Explorer · last night: ${esc(g.night_explorer.last_night)} · ${g.night_explorer.cairns_placed || 0} cairn${g.night_explorer.cairns_placed === 1 ? "" : "s"} placed</p>` : ""}
+      ${g.night_explorer ? `<p class="muted">Night Explorer · last night: ${{leave_night_log: "left a line in the log", mark_a_cairn: "left a cairn", pass_quietly: "passed quietly"}[g.night_explorer.last_night] || "out walking"} · ${g.night_explorer.cairns_placed || 0} cairn${g.night_explorer.cairns_placed === 1 ? "" : "s"} placed</p>` : ""}
     </div>`; },
 
   porch: () => quiet("The porch swing", S.swing, S.ambient.swing, "sat down"),

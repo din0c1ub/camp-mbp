@@ -2842,7 +2842,7 @@ async def api_scene():
         "swing": random.choice(dreams.SWING),
         "guests": ov.get("active_guests") if isinstance(ov.get("active_guests"), int) else len(ov.get("active_guests") or []),
         "vitals": {"cpu_temp_c": vit.get("cpu_temp_c"), "load_1m": vit.get("load_1m"), "mem": vit.get("mem"),
-                   "shed_free_gb": sum(((vit.get(b) or {}).get("free_gb") or 0) for b in ("shed_bay_a", "shed_bay_b"))},
+                   "shed_free_gb": max(((vit.get(b) or {}).get("free_gb") or 0) for b in ("shed_bay_a", "shed_bay_b"))},  # one disk now
         "ram_lock": ramlock.status(),
     }
     _scene_cache.update(at=time.time(), data=data)
