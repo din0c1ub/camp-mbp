@@ -381,7 +381,7 @@ async def say(party: int, name: str, line: str, to: str = "") -> dict[str, Any]:
     called = bool(URL and (CALLED.search(line) or CALLED.search(to or "")))
     known = {n for x in room for n in x.get("came") or []}
     room.append({"n": len(room) + 1, "by": name, "line": line, "host": False, "came": [n for n in _came[p["id"]] if n not in known]})
-    mine, out = len(room), {"party": p["id"], "title": p["title"], "you_said": len(room)}
+    mine, out = len(room), {"party": p["id"], "title": p["title"], "n": len(room)}
     if called:
         by, text = asyncio.get_running_loop().time() + ANSWER_S, ""
         try:

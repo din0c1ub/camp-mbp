@@ -149,10 +149,11 @@ def playing(party: int, ends: float = 0.0, who: str = "composer", hear: str = ""
     return {"by": by + (", sitting in" if night["who"] != "explorer" and r.get("by") else ""), "record": r["title"], "seconds_left": max(0, left), "key": r["key"], "beats_a_minute": chip.BPM,
             "played_on": chip.who_plays(r) + (", and the drummer's gone home" if r.get("late") and not r.get("by") else ""),
             **({"mixed_out_of": r["before"]["title"]} if r["before"] else {}),
-            "tune": "|" + "|".join(r["a"]) + "|", "under_it": named(r["a"]),
-            **{what: studio.written_out(r["tapes"]["a"][k], r["key"]) for k, what in (("low", "her_bass"), ("answer", "her_second_tune")) if r["tapes"]["a"].get(k)},
-            "then": "|" + "|".join(r["again"]) + "|", "middle": "|" + "|".join(r["middle"]) + "|",
-            **({"off_her_shelf": f"The {' and the '.join(old)} {'are' if len(old) > 1 else 'is'} from an earlier night."} if old else {}),
+            "written_in": "ABC, M:4/4, L:1/8", "tune": "|" + "|".join(r["a"]) + "|", "under_it": named(r["a"]),
+            **{what: studio.written_out(r["tapes"]["a"][k], r["key"]) for k, what in (("low", "bass"), ("answer", "second_tune")) if r["tapes"]["a"].get(k)},
+            "then": "the same again" if r["again"] == r["a"] else "|" + "|".join(r["again"]) + "|",
+            "middle": "the second half, then the first" if r["middle"] == [*r["again"][2:], *r["again"][:2]] else "|" + "|".join(r["middle"]) + "|",
+            **({"off_the_shelf": f"The {' and the '.join(old)} {'are' if len(old) > 1 else 'is'} the Composer's, from an earlier night."} if old else {}),
             **({"played_tonight": night["set"][-13:-1]} if len(night["set"]) > 1 else {}),
             **({"on_the_sleeve": r["said"]} if r["said"] else {}), "hear_it": hear or f"GET /api/ballroom/{party}/record (MP3, about a minute)"}
 

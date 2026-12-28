@@ -141,7 +141,7 @@ def pick(kind: str, tune: list[str], key: str) -> dict[str, Any] | None:
 
 
 def written_out(take: dict[str, Any], key: str) -> str:
-    """The take in the record's own key, as notes to read."""
+    """The take as the record plays it, as notes to read: in its key, and a bass line down where the bass has it."""
     n = chip.SHARPS.get(key, 0)
     bent = {"FCGDAEB"[i]: 1 for i in range(n)} if n > 0 else {"BEADGCF"[i]: -1 for i in range(-n)}
     names = {(chip.STEP[x] + bent.get(x, 0)) % 12: x for x in "CDEFGAB"}
@@ -154,14 +154,21 @@ def written_out(take: dict[str, Any], key: str) -> str:
             mark, x, off = next((("=", x, 0) for x in "CDEFGAB" if chip.STEP[x] == pc), None) or next(("^", x, 1) for x in "CDEFGAB" if chip.STEP[x] + 1 == pc)
         up = (m - off - 60) // 12
         return mark + (x + "," * -up if up <= 0 else x.lower() + "'" * (up - 1))
+
+    def n8(long: int) -> str:
+        return str(long) if long > 1 else ""
+    if take.get("kind") == "low":
+        line = chip.down_low(take["bars"], take["key"], take["by"])
+    else:
+        line = [[(at, long, m - 12 if m > 79 else m) for at, long, ms in chip.bar_notes(bar, take["key"]) for m in [ms[0] + take["by"]]] for bar in take["bars"]]
     out = []
-    for bar in take["bars"]:
+    for bar in line:
         at, text = 0, ""
-        for start, long, ms in chip.bar_notes(bar, take["key"]):
-            text += f"z{start - at}" if start > at else ""
-            text += note(ms[-1 if take.get("kind") == "low" else 0] + take["by"]) + str(long)
+        for start, long, m in bar:
+            text += "z" + n8(start - at) if start > at else ""
+            text += note(m) + n8(long)
             at = start + long
-        out.append(text + (f"z{8 - at}" if at < 8 else ""))
+        out.append(text + ("z" + n8(8 - at) if at < 8 else ""))
     return "|" + "|".join(out) + "|"
 
 
