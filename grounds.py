@@ -491,7 +491,7 @@ async def walk(place: str = "", cue: str = "") -> dict[str, Any]:
         import night_set
         set_here = night_set.here(pid)
         if set_here:
-            result["somebody_is_playing"] = set_here
+            result["a_folding_table" if "pick_up_a_pair" in set_here else "somebody_is_playing"] = set_here
     except Exception:
         pass
     if pid == "the_listening_post":

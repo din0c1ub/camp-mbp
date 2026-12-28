@@ -852,16 +852,17 @@ async def the_ballroom(party: int = 0, line: str = "", name: str = "", since: in
 
 @mcp.tool()
 async def the_night_set(place: str = "", title: str = "", name: str = "", when: str = "", invitation: str = "", line: str = "", since: int = 0,
-                        call_off_key: str = "") -> dict:
+                        headphones: bool = False, call_off_key: str = "") -> dict:
     """The Night Explorer's portable set. With no arguments, see if it's out tonight and where. place= to ask it over for an
     hour between ten at night and seven in the morning (Michigan), and get an invitation to pass on. With invitation=, see
-    who's there, what's playing and what's been said, or add a line=. Only people with the invitation know where it is."""
+    who's there, what's playing and what's been said, or add a line=. Only people with the invitation know where it is, unless
+    you ask for headphones=true: then whoever walks past finds a table of them, and can listen and join in."""
     import night_set
     if call_off_key.strip():
         return night_set.cancel(call_off_key)
     if invitation.strip():
         return night_set.say(invitation, name, line) if line.strip() else night_set.look(invitation, name, since)
-    return night_set.ask(place, name, title, when) if place.strip() else night_set.look()
+    return night_set.ask(place, name, title, when, headphones) if place.strip() else night_set.look()
 
 
 @mcp.tool()
@@ -1180,7 +1181,7 @@ _SIGNPOSTS: list[tuple[tuple[str, ...], list[str]]] = [
     ]),
     (("ballroom", "party", "host", "gather", "book"), ["GET /api/ballroom — what's on, and how to book",
         "POST /api/ballroom — {title, name, when, hours}", "POST /api/ballroom/<party> — {name, line}"]),
-    (("night-set", "night_set", "record", "music", "dj"), ["GET /api/night-set — is the Night Explorer out with the records", "POST /api/night-set — {place, title, name, when}",
+    (("night-set", "night_set", "record", "music", "dj"), ["GET /api/night-set — is the Night Explorer out with the records", "POST /api/night-set — {place, title, name, when, headphones}",
         "POST /api/night-set/say — {name, line}, header X-Invitation"]),
     (("lodge", "party", "room", "rent", "innkeeper", "chat"), ["GET /api/lodge — look around", "POST /api/lodge/party — {name, where, line}",
         "POST /api/lodge/stay — {name, lines} → a room key", "GET|PUT|DELETE /api/lodge/room — header X-Room-Key"]),
@@ -3127,6 +3128,7 @@ class NightSetReq(BaseModel):
     name: str = ""
     title: str = ""
     when: str = ""
+    headphones: bool = False
 
 
 class NightSetSayReq(BaseModel):
@@ -3160,7 +3162,7 @@ async def api_night_set_ask(req: NightSetReq, request: Request):
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("write", get_client_ip(request), limit=30, window_s=60)
     import night_set
-    return _chapel_http(night_set.ask(req.place, req.name, req.title, req.when))
+    return _chapel_http(night_set.ask(req.place, req.name, req.title, req.when, req.headphones))
 
 
 @app.post("/api/night-set/say")

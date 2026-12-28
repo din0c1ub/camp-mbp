@@ -242,9 +242,8 @@ def _come_in(party: int, name: str) -> None:
         room[name] = _now().timestamp()
 
 
-def _whos_in(party: int) -> dict[str, list[str]]:
+def _whos_in(room: dict[str, float]) -> dict[str, list[str]]:
     since = _now().timestamp() - SLIPS_OUT_S
-    room = _came.get(party, {})
     gone = [n for n, seen in room.items() if seen < since]
     return {"here": [n for n in room if n not in gone], **({"been_and_gone": gone} if gone else {})}
 
@@ -270,7 +269,7 @@ def look(party: int = 0, since: int = 0, name: str = "") -> dict[str, Any]:
             _come_in(party, who)
         room = _room.setdefault(party, hands.new_room())
         music = _music(party, p["ends"]) if card["on_now"] and dj.ready() else None
-        out = {**card, **_whos_in(party), "lanterns": room["lanterns"],
+        out = {**card, **_whos_in(_came.get(party, {})), "lanterns": room["lanterns"],
                **({"playing": dj.in_a_word(party) or music["note"] if since and who else music} if music else {})}
         if not (who or p["window"]):
             return {**out, "lines_so_far": len(said), "no_need_to_talk": NO_NEED,

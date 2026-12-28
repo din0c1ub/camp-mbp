@@ -251,7 +251,7 @@ async def night_walk(force: bool = False) -> dict[str, Any]:
     from llm import CALM_VOICE_MODEL, wardrobe_chat
     if guide_stop["domain"] == "woods":
         import night_set
-        night_set.set_up(guide_stop["key"])         # some nights it's brought the records
+        await night_set.set_up(guide_stop["key"])         # some nights it's brought the records
 
     choice, spot, note = "pass_quietly", "", ""
     for _ in range(OWN_WORDS_TRIES):
