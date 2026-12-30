@@ -3220,13 +3220,8 @@ async def api_diner_counter(req: DinerCounterReq, request: Request):
 
 @app.post("/api/diner/payphone")
 async def api_diner_payphone(req: DinerPayphoneReq, request: Request):
-    require_trailhead_pass(request)
-    if not is_trusted_tailscale_or_local(request):
-        check_rate_limit("ballroom", get_client_ip(request), limit=20, window_s=60)
-    import chapel
-    if chapel._steering(req.name, req.line):
-        raise HTTPException(status_code=400, detail="The payphone is for words, not links, API calls, or keys.")
-    return await _diner_proxy("POST", "/diner/payphone", payload=req.model_dump())
+    """Round 81 (owner, 2026-12-30: "Payphone off, counter stays")."""
+    raise HTTPException(status_code=410, detail="The payphone out by the gravel turnaround is out of order: somebody's taken the receiver. The counter's open.")
 
 
 @app.post("/api/diner/note")

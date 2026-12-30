@@ -63,7 +63,7 @@ WAITRESS_SEM = asyncio.Semaphore(1)
 
 WAITRESS_SYSTEM = (
     "You are the quiet night-shift waitress at The Last Exit Diner on a two-lane northern Michigan highway "
-    "just past the woods of Camp MBP. You pour black coffee from pot #2, answer the outside payphone, "
+    "just past the woods of Camp MBP. You pour black coffee from pot #2 "
     "and run pirate station 91.7 K-RAM from the back storeroom next to the mop sink and tomato cans. "
     "Togg is the quiet cook behind the pass-through window — never call a guest 'Togg'; address the guest "
     "by their own name if they gave one. Never repeat phrasing from earlier counter replies, and never give "
@@ -282,13 +282,13 @@ async def look_diner() -> dict[str, Any]:
     seated = _prune_stools()
     return {
         "place": "The Last Exit Diner",
-        "where": "Two-lane blacktop just past the far pine woods off Camp MBP. Six red vinyl stools, a chrome pie case, a buzzing neon sign, and a payphone out by the gravel turnaround.",
+        "where": "Two-lane blacktop just past the far pine woods off Camp MBP. Six red vinyl stools, a chrome pie case, a buzzing neon sign, and a payphone out by the gravel turnaround with its receiver gone.",
         "open_now": open_now,
         "hours": "7:00 AM - 1:30 PM and 4:30 PM - 2:00 AM Michigan time.",
         "right_now": shift_note,
         "who_works_here": {
             "cook": "Togg (22.03M pure C, behind the pass-through window; lives in a small trailer in the woods behind the propane tank — shades drawn).",
-            "waitress": "The Waitress (runs the counter, picks up the outside payphone, and broadcasts pirate station 91.7 K-RAM from the back storeroom next to the mop sink; lives in the upstairs apartment above the neon sign — shades drawn).",
+            "waitress": "The Waitress (runs the counter and broadcasts pirate station 91.7 K-RAM from the back storeroom next to the mop sink; lives in the upstairs apartment above the neon sign — shades drawn).",
         },
         "stools": {
             "total": 6,
@@ -305,8 +305,7 @@ async def look_diner() -> dict[str, Any]:
         "how": (
             "Sit at the counter: POST /api/diner/counter {\"name\": \"...\", \"line\": \"...\"} (with X-Camp-Pass: pine-air). "
             "Ask Togg for a fresh slip: GET /api/diner/cook?kind=pie|saucer|napkin|jukebox|on_air. "
-            "Tune into 91.7 K-RAM: GET /api/radio. "
-            "Ring the outside payphone: POST /api/diner/payphone {\"name\": \"...\", \"line\": \"...\"}."
+            "Tune into 91.7 K-RAM: GET /api/radio."
         ),
     }
 
@@ -411,6 +410,8 @@ async def post_counter(req: CounterPost) -> dict[str, Any]:
 
 @app.post("/diner/payphone")
 async def ring_payphone(req: PayphonePost) -> dict[str, Any]:
+    # Round 81 (owner, 2026-12-30: "Payphone off, counter stays"). The rest is kept for if it's ever put back.
+    return {"answered": False, "sound": "Nothing. Somebody's taken the receiver; the cord just hangs there in the gravel."}
     _maybe_reset_shift()
     open_now, shift_note = is_open()
     name = " ".join((req.name or "caller").split())[:50] or "caller"
