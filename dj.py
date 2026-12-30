@@ -38,19 +38,29 @@ _pressing = asyncio.Lock()
 
 
 def ready() -> bool:
-    return composer.BIN_PATH.exists() and composer.COMPOSER_WEIGHTS.exists()
+    """Whether she can write: on Gen 3 as Zero Granite (since 2026-12-30), or on her own old weights if that's what's there."""
+    import poet
+    return poet.gen3_ready() or (composer.BIN_PATH.exists() and composer.COMPOSER_WEIGHTS.exists())
+
+
+def _her(page: str, lines: int, tokens: int, temp: float) -> list[str]:
+    """The command that writes for her, going on from the page and printing it first (composer.compose does the same)."""
+    import poet
+    if poet.gen3_ready():
+        return poet.build_gen3_cmd("composer", seed=page, max_lines=lines, max_tokens=tokens, temp=temp, top_p=0.88, rep_penalty=1.06,
+                                   loops=2, continuation=False) + ["--rng", str(secrets.randbits(62) or 1)]
+    return [str(composer.BIN_PATH), "--model", str(composer.COMPOSER_WEIGHTS), "--seed", page, "--max-lines", str(lines),
+            "--max-tokens", str(tokens), "--temp", f"{temp:.2f}", "--top-p", "0.88", "--rep-penalty", "1.06", "--rng", str(secrets.randbits(62) or 1)]
 
 
 async def _four_bars(cue: str, key: str = "", start: str = "") -> tuple[str, list[str], str]:
     """Four bars from her, going on from wherever the page stops. Bars that don't add up are written again, three times at most."""
     import poet
-    page = cue + "\n" + (f"X:1\nM:4/4\nL:1/8\nK:{key}\n|{start}" if key else "")
+    page = cue + "\n" + (f"X:1\nM:4/4\nL:1/8\nK:{key}\n|{start}" if key else ("X:1\n" if poet.gen3_ready() else ""))
     bars: list[str] = []
     duet = ""
     for _ in range(3):
-        rc, raw, _err = await poet.run_micro([
-            str(composer.BIN_PATH), "--model", str(composer.COMPOSER_WEIGHTS), "--seed", page, "--max-lines", "14",
-            "--max-tokens", "210", "--temp", "0.78", "--top-p", "0.88", "--rep-penalty", "1.06", "--rng", str(secrets.randbits(62) or 1)])
+        rc, raw, _err = await poet.run_micro(_her(page, 14, 210, 0.78))
         if rc:
             continue
         score, duet = composer._parse_composition(raw, cue)
@@ -75,9 +85,7 @@ async def _asks(cue: str) -> int | None:
     """What she'd like it played on, if she says."""
     import poet
     page = f"{cue}\n---\nA: Play it on the"
-    rc, raw, _err = await poet.run_micro([
-        str(composer.BIN_PATH), "--model", str(composer.COMPOSER_WEIGHTS), "--seed", page, "--max-lines", "4",
-        "--max-tokens", "24", "--temp", "0.9", "--top-p", "0.92", "--rep-penalty", "1.06", "--rng", str(secrets.randbits(62) or 1)])
+    rc, raw, _err = await poet.run_micro(_her(page, 4, 24, 0.9))
     return studio.named(raw.split("Play it on the", 1)[1]) if not rc and "Play it on the" in raw else None
 
 
