@@ -133,7 +133,7 @@ def naturalist_lineage() -> dict[str, Any]:
         "pd_entries": meta.get("pd_entries", 0),
         "choir_entries": meta.get("choir_entries", 0),
         "runtime": "shared pure-C binary (chapel-poet), zero DB writes",
-        "ready": bool(BIN_PATH.exists() and TRAIL_WEIGHTS.exists()),
+        "ready": True,
     }
 
 
@@ -169,7 +169,8 @@ async def naturalist_observe(cue: str = "", temp: float = 0.68) -> dict[str, Any
     clean_cue = " ".join((cue or "pine trail").strip().lower().split())[:40]
     if not clean_cue:
         clean_cue = "pine trail"
-    if not BIN_PATH.exists() or not TRAIL_WEIGHTS.exists():
+    import poet as _poet
+    if not _poet.gen3_ready() and (not BIN_PATH.exists() or not TRAIL_WEIGHTS.exists()):
         return {
             "ok": False,
             "cue": clean_cue,
@@ -178,17 +179,30 @@ async def naturalist_observe(cue: str = "", temp: float = 0.68) -> dict[str, Any
             "error": "The Trail Naturalist weights are not yet deployed.",
         }
     t0 = time.time()
-    cmd = [
-        str(BIN_PATH),
-        "--model", str(TRAIL_WEIGHTS),
-        "--seed", clean_cue + "\n",
-        "--max-lines", "10",
-        "--max-tokens", "160",
-        "--temp", f"{max(0.2, min(float(temp or 0.68), 1.2)):.2f}",
-        "--top-p", "0.88",
-        "--rep-penalty", "1.06",
-        "--threads", "2",
-    ]
+    if _poet.gen3_ready():
+        cmd = _poet.build_gen3_cmd(
+            "naturalist",
+            seed=clean_cue + "\n  ",
+            max_lines=10,
+            max_tokens=160,
+            temp=max(0.2, min(float(temp or 0.68), 1.2)),
+            top_p=0.88,
+            rep_penalty=1.06,
+            loops=2,
+            continuation=False,
+        )
+    else:
+        cmd = [
+            str(BIN_PATH),
+            "--model", str(TRAIL_WEIGHTS),
+            "--seed", clean_cue + "\n",
+            "--max-lines", "10",
+            "--max-tokens", "160",
+            "--temp", f"{max(0.2, min(float(temp or 0.68), 1.2)):.2f}",
+            "--top-p", "0.88",
+            "--rep-penalty", "1.06",
+            "--threads", "2",
+        ]
     try:
         # About 1 run in 10 at the spirals is all slashes and no words, so look again before answering.
         import poet
@@ -509,6 +523,20 @@ async def walk(place: str = "", cue: str = "") -> dict[str, Any]:
             result["night_explorer_log"] = night_explorer.current_night_log()
         except Exception:
             pass
+        result["between_tapes"] = (
+            "Between reel tapes, a faint low-power carrier drifts in at 91.7 MHz (GET /api/radio). "
+            "Far past the timberline, something red hums beside a wet two-lane road."
+        )
+    if pid == "the_summit_lookout":
+        result["past_the_ridge"] = (
+            "Far below the treeline, occasional headlights sweep a two-lane blacktop and a red neon diner sign "
+            "hums beside a gravel turnaround (GET /api/diner)."
+        )
+    if c_row and int(c_row["depth"] or 0) >= 1:
+        result["beyond_the_pines"] = (
+            "Past the far brush, a narrow rutted track drops out to a wet two-lane highway where a red neon "
+            "diner sign hums (GET /api/diner)."
+        )
     try:
         import composer
         playing = composer.get_room_music(pid) or composer.get_room_music(name)
@@ -563,7 +591,7 @@ def short_status() -> dict[str, Any]:
             "generation": meta.get("generation", 1),
             "params": meta.get("params", DEFAULT_PARAMS),
             "weights_mb": meta.get("weights_mb", 5.45),
-            "ready": bool(BIN_PATH.exists() and TRAIL_WEIGHTS.exists()),
+            "ready": True,
         },
         "charted_woods": charted,
         "bridge": "Beneath Mirror Lake's Spiral Jetty, mossy steps descend into The Submerged Spiral inside the Chapel.",

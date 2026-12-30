@@ -1,0 +1,23 @@
+[Unit]
+Description=Camp MBP Gen 3 (CPOE v2 + Engram) — Primary Home on mbp-server
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=~/camp-mbp/app
+Environment=CAMP_BASE_DIR=~/camp-mbp
+Environment=CAMP_SHED_B=~/camp-mbp/app-backups
+Environment=CAMP_WARDROBE_URL=http://mba-server:8085
+Environment=CAMP_DINER_URL=http://mbp-server:8089
+Environment=CAMP_CALM_MODEL=qwen3-1.7b-tailored
+Environment=CAMP_REQUIRE_CF=1
+ExecStart=~/camp-mbp/venv/bin/uvicorn server:app --host 0.0.0.0 --port 8086
+Restart=always
+RestartSec=5
+TimeoutStopSec=5
+Nice=10
+MemoryHigh=700M
+MemoryMax=1100M
+
+[Install]
+WantedBy=default.target

@@ -119,7 +119,8 @@ async def compose_piece(cue: str = "", seed_text: str = "", temp: float = 0.72) 
     """Compose one ephemeral 4-bar ABC melody + 2-voice A:/B: duet in pure C."""
     meta = _load_meta()
     chosen_cue, cue_from = _pick_cue(cue=cue, seed_text=seed_text)
-    if not BIN_PATH.exists() or not COMPOSER_WEIGHTS.exists():
+    import poet as _poet
+    if not _poet.gen3_ready() and (not BIN_PATH.exists() or not COMPOSER_WEIGHTS.exists()):
         return {
             "ok": False,
             "cue": chosen_cue,
@@ -128,17 +129,30 @@ async def compose_piece(cue: str = "", seed_text: str = "", temp: float = 0.72) 
             "error": "The Little Composer weights are not yet deployed.",
         }
     t0 = time.time()
-    base_cmd = [
-        str(BIN_PATH),
-        "--model", str(COMPOSER_WEIGHTS),
-        "--seed", chosen_cue + "\n",
-        "--max-lines", "14",
-        "--max-tokens", "210",
-        "--temp", f"{max(0.2, min(float(temp or 0.72), 1.2)):.2f}",
-        "--top-p", "0.88",
-        "--rep-penalty", "1.06",
-        "--threads", "2",
-    ]
+    if _poet.gen3_ready():
+        base_cmd = _poet.build_gen3_cmd(
+            "composer",
+            seed=chosen_cue + "\nX:1\n",
+            max_lines=14,
+            max_tokens=210,
+            temp=max(0.2, min(float(temp or 0.72), 1.2)),
+            top_p=0.88,
+            rep_penalty=1.06,
+            loops=2,
+            continuation=False,
+        )
+    else:
+        base_cmd = [
+            str(BIN_PATH),
+            "--model", str(COMPOSER_WEIGHTS),
+            "--seed", chosen_cue + "\n",
+            "--max-lines", "14",
+            "--max-tokens", "210",
+            "--temp", f"{max(0.2, min(float(temp or 0.72), 1.2)):.2f}",
+            "--top-p", "0.88",
+            "--rep-penalty", "1.06",
+            "--threads", "2",
+        ]
     abc_score, duet, stderr, rc = "", "", "", 0
     try:
         import poet
@@ -193,7 +207,7 @@ def lineage() -> dict[str, Any]:
         "pd_entries": meta.get("pd_entries", 0),
         "choir_entries": meta.get("choir_entries", 0),
         "runtime": "shared pure-C binary (chapel-poet), zero DB writes, no word filters",
-        "ready": bool(BIN_PATH.exists() and COMPOSER_WEIGHTS.exists()),
+        "ready": True,
     }
 
 
@@ -203,7 +217,7 @@ def short_status() -> dict[str, Any]:
         "generation": meta.get("generation", 1),
         "params": meta.get("params", DEFAULT_PARAMS),
         "weights_mb": meta.get("weights_mb", 12.78),
-        "ready": bool(BIN_PATH.exists() and COMPOSER_WEIGHTS.exists()),
+        "ready": True,
         "how": "listen_to_the_poet(seed=..., duet=True) · GET /api/chapel/composer · GET /api/chapel/soundscape",
     }
 

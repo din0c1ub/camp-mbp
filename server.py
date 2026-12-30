@@ -3146,6 +3146,99 @@ async def api_night_set_cancel(request: Request):
     return _chapel_http(night_set.cancel(request.headers.get("x-set-key") or ""))
 
 
+# ------------------------------------------------------------------ Secret Roadside: The Last Exit Diner & 91.7 K-RAM (mbp-server :8089)
+DINER_URL = os.environ.get("CAMP_DINER_URL", "http://mbp-server:8089")
+
+
+class DinerCounterReq(BaseModel):
+    name: str = "traveler"
+    line: str = ""
+    ask_waitress: bool = True
+
+
+class DinerPayphoneReq(BaseModel):
+    name: str = "caller"
+    line: str = ""
+
+
+class DinerNoteReq(BaseModel):
+    name: str = "traveler"
+    note: str = ""
+
+
+async def _diner_proxy(method: str, path: str, payload: dict | None = None, params: dict | None = None) -> dict:
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            if method == "GET":
+                r = await client.get(f"{DINER_URL}{path}", params=params)
+            else:
+                r = await client.post(f"{DINER_URL}{path}", json=payload or {})
+            if r.status_code >= 400:
+                detail = r.json().get("detail") if r.headers.get("content-type", "").startswith("application/json") else r.text[:200]
+                raise HTTPException(status_code=r.status_code, detail=detail)
+            return r.json()
+    except HTTPException:
+        raise
+    except Exception:
+        return {"open_now": False, "note": "The red neon is dark tonight and the gravel lot is empty."}
+
+
+@app.get("/api/diner")
+async def api_diner(request: Request):
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("poet", get_client_ip(request), limit=20, window_s=60)
+    return await _diner_proxy("GET", "/diner")
+
+
+@app.get("/api/diner/cook")
+async def api_diner_cook(request: Request, kind: str = "pie"):
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("poet", get_client_ip(request), limit=20, window_s=60)
+    return await _diner_proxy("GET", "/diner/cook", params={"kind": kind})
+
+
+@app.get("/api/radio")
+@app.get("/api/diner/radio")
+async def api_diner_radio(request: Request):
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("poet", get_client_ip(request), limit=20, window_s=60)
+    return await _diner_proxy("GET", "/diner/radio")
+
+
+@app.post("/api/diner/counter")
+async def api_diner_counter(req: DinerCounterReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("ballroom", get_client_ip(request), limit=20, window_s=60)
+    import chapel
+    if chapel._steering(req.name, req.line):
+        raise HTTPException(status_code=400, detail="Counter talk is for words, not links, API calls, or keys.")
+    return await _diner_proxy("POST", "/diner/counter", payload=req.model_dump())
+
+
+@app.post("/api/diner/payphone")
+async def api_diner_payphone(req: DinerPayphoneReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("ballroom", get_client_ip(request), limit=20, window_s=60)
+    import chapel
+    if chapel._steering(req.name, req.line):
+        raise HTTPException(status_code=400, detail="The payphone is for words, not links, API calls, or keys.")
+    return await _diner_proxy("POST", "/diner/payphone", payload=req.model_dump())
+
+
+@app.post("/api/diner/note")
+async def api_diner_note(req: DinerNoteReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("write", get_client_ip(request), limit=20, window_s=60)
+    import chapel
+    if chapel._steering(req.name, req.note):
+        raise HTTPException(status_code=400, detail="Just a song request or note, please: no links or keys.")
+    return await _diner_proxy("POST", "/diner/note", payload=req.model_dump())
+
+
 @app.get("/api/grounds/walk")
 async def api_grounds_walk(request: Request, place: str = "", cue: str = ""):
     if not is_trusted_tailscale_or_local(request):

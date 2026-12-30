@@ -118,6 +118,21 @@ def _whole(text: str, most: int = 2) -> str:
     return "".join(found[:most]).strip()
 
 
+DINER_EXCURSION_CHANCE = 0.18
+
+
+def _log_public_shelf(where: str, who: str, kind: str, text: str) -> None:
+    """Append a strictly public Camp/Diner trace to the shared Living Memory Shelf (never Pinecone!)."""
+    try:
+        import os as _os
+        from pathlib import Path as _Path
+        import living_shelf
+        shelf_p = _Path(_os.environ.get("CAMP_BASE_DIR", str(_Path.home() / "camp-mbp"))) / "world" / "memory_shelf.jsonl"
+        living_shelf.add_memory(shelf_p, where=where, who=who, kind=kind, text=text)
+    except Exception:
+        pass
+
+
 def _remember(spot: dict[str, Any], who: str, line: str) -> None:
     ensure_tables()
     conn = get_conn()
@@ -126,6 +141,7 @@ def _remember(spot: dict[str, Any], who: str, line: str) -> None:
         conn.commit()
     finally:
         conn.close()
+    _log_public_shelf(spot["name"], who, "walk", line[:280])
 
 
 def left_behind(spot: dict[str, Any], who: str, line: str) -> None:
@@ -165,13 +181,40 @@ async def out_with_a_candle(who: str) -> None:
     if spot["id"] == "the_summit_lookout":
         import lookout
         panorama = lookout.valley_panorama()
-        said = await goes_on(who, f"{page} {panorama} From the lookout cab above the pines, I", 90, temp=0.72)
+        said = await goes_on(who, f"{page} {panorama} From the lookout cab above the pines, I", 90, temp=0.72, loops=3)
         if said and not WENT_HOME.match(said):
             line = f"I{'' if said[:1] in ',’' + chr(39) else ' '}{said}"
             lookout.record_logbook(my_name, line, panorama)
+            _log_public_shelf("Summit Lookout Fort", my_name, "lookout", line[:280])
             left_behind(spot, my_name, line)
             _recent_out[spot["key"]] = {"who": who, "name": my_name, "line": line, "at": now}
         return
+
+    # Special case 1b (Gen 3): Voluntary woods excursion past Slow Pine Trail to The Last Exit Diner
+    if spot["domain"] == "woods" and random.random() < DINER_EXCURSION_CHANCE:
+        try:
+            import os as _os
+            import httpx as _httpx
+            diner_url = _os.environ.get("CAMP_DINER_URL", "http://mbp-server:8089").rstrip("/")
+            async with _httpx.AsyncClient(timeout=20.0) as _cli:
+                h = await _cli.get(f"{diner_url}/diner/health")
+                if h.status_code == 200 and h.json().get("open_now"):
+                    said_d = await goes_on(
+                        who,
+                        f"I walked past the far pines to the neon sign of The Last Exit Diner and sat on a red stool. To the waitress I said: \"",
+                        75,
+                        sentences=2,
+                        temp=0.78,
+                    )
+                    d_line = said_d.strip().strip('"“”')
+                    if d_line and not WENT_HOME.match(d_line):
+                        await _cli.post(
+                            f"{diner_url}/diner/counter",
+                            json={"name": my_name, "line": d_line[:260], "ask_waitress": True},
+                        )
+                        _log_public_shelf("The Last Exit Diner", my_name, "diner", d_line[:260])
+        except Exception:
+            pass
 
     # Special case 2: Organic Crossing Paths — another counselor's candle is still warm here
     if prev and prev["who"] != who:
@@ -232,10 +275,10 @@ async def out_with_a_candle(who: str) -> None:
         await past_the_map(who, spot, page)
 
 
-async def goes_on(who: str, page: str, tokens: int, sentences: int = 2, temp: float = 0.85) -> str:
+async def goes_on(who: str, page: str, tokens: int, sentences: int = 2, temp: float = 0.85, loops: int = 2) -> str:
     import poet
     for _ in range(2):
-        out = _whole(await poet.continue_counselor(who, page, max_tokens=tokens, max_lines=max(2, sentences + 1), temp=temp), sentences)
+        out = _whole(await poet.continue_counselor(who, page, max_tokens=tokens, max_lines=max(2, sentences + 1), temp=temp, loops=loops), sentences)
         if out:
             return out
     return ""

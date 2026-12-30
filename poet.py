@@ -25,7 +25,19 @@ from db import get_conn
 BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", str(Path.home() / "camp-mbp")))
 POET_BIN = Path(os.environ.get("CAMP_POET_BIN", str(BASE_DIR / "bin" / "chapel-poet")))
 POET_WEIGHTS = Path(os.environ.get("CAMP_POET_WEIGHTS", str(BASE_DIR / "poet" / "chapel_poet.bin")))
-POET_PARAMS = 22_029_696
+GEN3_BIN = Path(os.environ.get("CAMP_GEN3_BIN", str(BASE_DIR / "bin" / "chapel-poet-v2")))
+GEN3_CORE = Path(os.environ.get("CAMP_GEN3_CORE", str(BASE_DIR / "poet" / "gen3_core_q8.bin")))
+GEN3_ENGRAM = Path(os.environ.get("CAMP_GEN3_ENGRAM", str(BASE_DIR / "poet" / "engram_base.bin")))
+GEN3_SHELF_DELTA = Path(os.environ.get("CAMP_GEN3_SHELF_DELTA", str(BASE_DIR / "poet" / "deltas" / "delta_living_shelf.bin")))
+GEN3_DELTAS: dict[str, Path] = {
+    "poet": BASE_DIR / "poet" / "deltas" / "delta_stanza.bin",
+    "naturalist": BASE_DIR / "poet" / "deltas" / "delta_naturalist.bin",
+    "composer": BASE_DIR / "poet" / "deltas" / "delta_zero_granite.bin",
+    "night-explorer": BASE_DIR / "poet" / "deltas" / "delta_k_dm.bin",
+    "cartographer": BASE_DIR / "poet" / "deltas" / "delta_quito.bin",
+    "wayfarer": BASE_DIR / "poet" / "deltas" / "delta_zigzag.bin",
+}
+POET_PARAMS = 107_900_000  # Gen 3 CPOE v2: 40.8M eff R=2 (53.6M R=3 Lookout) + 67.1M O(1) mmap INT8 Engram
 COUNSELOR_WEIGHTS: dict[str, Path] = {
     "poet": POET_WEIGHTS,
     "naturalist": Path(os.environ.get("CAMP_TRAIL_WEIGHTS", str(BASE_DIR / "poet" / "trail_walker.bin"))),
@@ -34,6 +46,46 @@ COUNSELOR_WEIGHTS: dict[str, Path] = {
     "cartographer": Path(os.environ.get("CAMP_CARTOGRAPHER_WEIGHTS", str(BASE_DIR / "poet" / "cartographer.bin"))),
     "wayfarer": Path(os.environ.get("CAMP_WAYFARER_WEIGHTS", str(BASE_DIR / "poet" / "wayfarer.bin"))),
 }
+
+
+def gen3_ready() -> bool:
+    return GEN3_BIN.exists() and GEN3_CORE.exists() and GEN3_ENGRAM.exists()
+
+
+def build_gen3_cmd(
+    who: str,
+    seed: str = "",
+    max_tokens: int = 110,
+    max_lines: int = 6,
+    temp: float = 0.80,
+    top_p: float = 0.90,
+    rep_penalty: float = 1.12,
+    loops: int = 2,
+    continuation: bool = False,
+    with_shelf: bool = True,
+) -> list[str]:
+    cmd = [
+        str(GEN3_BIN),
+        "--model", str(GEN3_CORE),
+        "--engram", str(GEN3_ENGRAM),
+        "--loops", str(max(2, min(int(loops), 3))),
+        "--max-tokens", str(max(8, min(int(max_tokens), 240))),
+        "--max-lines", str(max(1, min(int(max_lines), 16))),
+        "--temp", f"{max(0.1, min(float(temp), 1.3)):.2f}",
+        "--top-p", f"{max(0.1, min(float(top_p), 1.0)):.2f}",
+        "--rep-penalty", f"{max(1.0, min(float(rep_penalty), 1.5)):.2f}",
+        "--threads", "2",
+    ]
+    delta = GEN3_DELTAS.get(who)
+    if delta and delta.exists():
+        cmd.extend(["--delta", str(delta)])
+    if with_shelf and GEN3_SHELF_DELTA.exists():
+        cmd.extend(["--delta", str(GEN3_SHELF_DELTA)])
+    if continuation:
+        cmd.append("--continuation")
+    if seed:
+        cmd.extend(["--seed", seed])
+    return cmd
 VERSES_PER_ADDR_DAY = 4
 CAMP_VERSES_PER_DAY = 100
 NEXT_GEN_AT = 25
@@ -130,6 +182,29 @@ def ensure_tables() -> None:
                     time.time(),
                 ),
             )
+        exists3 = conn.execute("SELECT 1 FROM poet_generations WHERE generation = 3").fetchone()
+        if not exists3 and gen3_ready():
+            sha3 = hashlib.sha256(GEN3_CORE.read_bytes()).hexdigest()[:16]
+            mb3 = round(GEN3_CORE.stat().st_size / (1024 * 1024), 2)
+            contributors3 = json.dumps([
+                "134 verified public-domain literary volumes (cleaned, 26.67M tokens) + all 7 Camp & Diner Choirs",
+                "CPOE v2 Looped Core (40.8M eff R=2 / 53.6M eff R=3 Lookout Fort) + 64 MiB O(1) mmap INT8 Engram (67.1M params) + Birdshot sparse Choir-only resident cartridges + Living Memory Shelf",
+            ])
+            conn.execute(
+                "INSERT OR IGNORE INTO poet_generations (generation, params, weights_mb, weights_sha, val_loss, "
+                "verses_folded, contributors, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    3,
+                    POET_PARAMS,
+                    mb3,
+                    sha3,
+                    2.8380,
+                    3642,
+                    contributors3,
+                    "Gen 3 (Stanza, CPOE v2): 40.8M/53.6M looped Q8_0 core + 64 MiB mmap INT8 Engram + sparse resident & Living Memory Shelf cartridges (0 MB idle RAM).",
+                    time.time(),
+                ),
+            )
         conn.commit()
         _tables_ready = True
     finally:
@@ -206,32 +281,38 @@ async def continue_counselor(
     temp: float = 0.85,
     top_p: float = 0.90,
     rep_penalty: float = 1.14,
+    loops: int = 2,
 ) -> str:
-    """Run any of the six 22.03M pure-C counselors in --continuation mode (returns newly generated text only)."""
-    weights = COUNSELOR_WEIGHTS.get(who)
-    if not weights or not POET_BIN.exists() or not weights.exists():
-        return ""
+    """Run any of the six pure-C counselors in --continuation mode (Gen 3 CPOE v2 + Engram, with Gen 2 fallback)."""
     seed = (prompt or "").replace("\r", "")
-    # Trim from the left if very long so seed fits comfortably inside 384-token window
-    if len(seed) > 540:
-        seed = seed[-540:]
+    if len(seed) > 720:
+        seed = seed[-720:]
         sp = seed.find(" ")
         if 0 < sp < 40:
             seed = seed[sp + 1:]
-    cmd = [
-        str(POET_BIN),
-        "--model", str(weights),
-        "--max-tokens", str(max(8, min(int(max_tokens), 220))),
-        "--max-lines", str(max(1, min(int(max_lines), 12))),
-        "--temp", f"{max(0.1, min(float(temp), 1.3)):.2f}",
-        "--top-p", f"{max(0.1, min(float(top_p), 1.0)):.2f}",
-        "--rep-penalty", f"{max(1.0, min(float(rep_penalty), 1.5)):.2f}",
-        "--threads", "2",
-        "--continuation",
-        "--rng", str(secrets.randbits(63) or 1),
-    ]
-    if seed:
-        cmd.extend(["--seed", seed])
+    if gen3_ready() and who in GEN3_DELTAS:
+        cmd = build_gen3_cmd(
+            who, seed=seed, max_tokens=max_tokens, max_lines=max_lines,
+            temp=temp, top_p=top_p, rep_penalty=rep_penalty, loops=loops, continuation=True,
+        ) + ["--rng", str(secrets.randbits(63) or 1)]
+    else:
+        weights = COUNSELOR_WEIGHTS.get(who)
+        if not weights or not POET_BIN.exists() or not weights.exists():
+            return ""
+        cmd = [
+            str(POET_BIN),
+            "--model", str(weights),
+            "--max-tokens", str(max(8, min(int(max_tokens), 220))),
+            "--max-lines", str(max(1, min(int(max_lines), 12))),
+            "--temp", f"{max(0.1, min(float(temp), 1.3)):.2f}",
+            "--top-p", f"{max(0.1, min(float(top_p), 1.0)):.2f}",
+            "--rep-penalty", f"{max(1.0, min(float(rep_penalty), 1.5)):.2f}",
+            "--threads", "2",
+            "--continuation",
+            "--rng", str(secrets.randbits(63) or 1),
+        ]
+        if seed:
+            cmd.extend(["--seed", seed])
     try:
         rc, stdout, _ = await run_micro(cmd)
     except Exception:
@@ -244,7 +325,7 @@ async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_to
     """Run the pure-C Chapel Poet binary to compose one ephemeral stanza."""
     cur = _current_gen()
     clean_seed = " ".join((seed or "").strip().split())[:80]
-    if not POET_BIN.exists() or not POET_WEIGHTS.exists():
+    if not gen3_ready() and (not POET_BIN.exists() or not POET_WEIGHTS.exists()):
         return {
             "ok": False,
             "stanza": "",
@@ -252,18 +333,31 @@ async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_to
             "generation": cur["generation"],
         }
     t0 = time.time()
-    base_cmd = [
-        str(POET_BIN),
-        "--model", str(POET_WEIGHTS),
-        "--max-lines", str(max(2, min(int(max_lines or 6), 8))),
-        "--max-tokens", str(max(32, min(int(max_tokens or 110), 160))),
-        "--temp", f"{max(0.2, min(float(temp or 0.85), 1.3)):.2f}",
-        "--top-p", "0.90",
-        "--rep-penalty", "1.14",
-        "--threads", "2",
-    ]
-    if clean_seed:
-        base_cmd.extend(["--seed", clean_seed])
+    if gen3_ready():
+        base_cmd = build_gen3_cmd(
+            "poet",
+            seed=clean_seed,
+            max_lines=max(2, min(int(max_lines or 6), 8)),
+            max_tokens=max(32, min(int(max_tokens or 110), 160)),
+            temp=max(0.2, min(float(temp or 0.82), 1.3)),
+            top_p=0.90,
+            rep_penalty=1.12,
+            loops=2,
+            continuation=False,
+        )
+    else:
+        base_cmd = [
+            str(POET_BIN),
+            "--model", str(POET_WEIGHTS),
+            "--max-lines", str(max(2, min(int(max_lines or 6), 8))),
+            "--max-tokens", str(max(32, min(int(max_tokens or 110), 160))),
+            "--temp", f"{max(0.2, min(float(temp or 0.85), 1.3)):.2f}",
+            "--top-p", "0.90",
+            "--rep-penalty", "1.14",
+            "--threads", "2",
+        ]
+        if clean_seed:
+            base_cmd.extend(["--seed", clean_seed])
     rc, stdout, stderr, stanza = 0, "", "", ""
     try:
         for _ in range(COMPOSE_TRIES):
