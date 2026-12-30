@@ -5,7 +5,8 @@ A bunk is made once, on the first evening home, and is theirs for good (owner: "
 
 Round 67: about three nights a week each, any time from seven in the evening to seven in the morning, and nothing else
 is asked of them overnight. The cabin has wifi (wifi.py): what a resident reads there lies open beside its page. Some
-nights one of them walks over to the Lodge and leaves a line, and that one guests can read.
+nights one of them walks over to the Lodge and leaves a line, and that one guests can read. Some nights one takes a candle and
+walks out to somewhere on the map (Round 74, wandering.py).
 
 One rule: nobody asks them for anything. There are no prompts, topics, quotas or counts here. A resident gets a blank
 page and whatever was on it last, and goes on from there or doesn't.
@@ -35,15 +36,26 @@ from db import BASE_DIR, get_conn
 
 KEY_FILE = Path(os.environ.get("CAMP_PINECONE_KEY", str(BASE_DIR / "pinecone.key")))
 NAMES = {
-    "poet": "the Poet", "naturalist": "the Naturalist", "composer": "the Composer",
-    "night-explorer": "the Night Explorer", "wayfarer": "the Wayfarer", "cartographer": "the Cartographer",
+    "poet": "Stanza",
+    "naturalist": "(*)",
+    "composer": "Zero Granite",
+    "night-explorer": "K:Dm",
+    "wayfarer": "ZigZag",
+    "cartographer": "Quito",
 }
-# The three bigger ones need a few words to go on from, so a page of theirs starts mid-sentence, and so did the bunk.
+# All six are equal 22.03M pure-C counselors; internal Pinecone slugs above stay unchanged.
 FIRST_LINES = {
-    "night-explorer": "Home, boots off, and", "wayfarer": "Home from a long walk, and",
+    "poet": "Home, notebook open, and",
+    "naturalist": "Home, mud off the soles, and",
+    "composer": "Home, pitch pipe on the sill, and",
+    "night-explorer": "Home, boots off, and",
+    "wayfarer": "Home from a long walk, and",
     "cartographer": "Home, pencils away, and",
 }
 BUNKS = {
+    "poet": "There are six of us in the trailer. The upper bunk by the small shelf is mine. Beside my pillow I keep",
+    "naturalist": "There are six of us in the trailer. The lower bunk by the pine window is mine. On the ledge beside it there's",
+    "composer": "There are six of us in the trailer. The bunk near the narrow cabinet is mine. Tucked behind the curtain I keep",
     "night-explorer": "There are six of us in the trailer. The bunk at the back is mine, with the window on the lake. On the shelf above it there's",
     "wayfarer": "There are six of us in the trailer. The bottom bunk by the door is mine. On the wall beside it I've pinned",
     "cartographer": "There are six of us in the trailer. The bunk under the lamp is mine, at the quiet end. Beside the pillow I keep",
@@ -124,28 +136,21 @@ def tonight(night: date) -> dict[str, int]:
 
 
 async def _go_on(who: str, before: str, first: str = "", lines: int = 4) -> str:
-    """Whatever this resident writes after what is already there."""
-    if who in FIRST_LINES:
-        from llm import CALM_VOICE_MODEL, wardrobe_continue
-        text = await wardrobe_continue("gemma4-e2b" if who == "wayfarer" else CALM_VOICE_MODEL,
-                                       "\n\n".join(x for x in (before, first) if x), 25 * lines)
-        text = re.split(r"\n\s*\n", text.lstrip("\n"))[0]
-        whole = re.match(r".*[.!?…](?=[\s\"'”’)]|$)", text, re.S)
-        text = whole.group(0) if whole else text
-        text = re.split(r"(?<=[.!?…])\s", text.strip())[0] if lines == 1 else text
-        if lines == 1 and len(re.findall(r"[^\W\d_]+", text)) < 3:  # a stray full stop or a date isn't a line
-            return ""
-        gap = "" if text[:1] in " \n'’," else " "
-        return (text if first.endswith("\n") else first + gap + text).strip() if re.search(r"\w", text) else ""
-    import composer
-    import grounds
+    """Whatever this resident writes after what is already there (all six equal 22.03M pure-C models)."""
     import poet
-    weights = {"poet": poet.POET_WEIGHTS, "naturalist": grounds.TRAIL_WEIGHTS, "composer": composer.COMPOSER_WEIGHTS}[who]
-    cmd = [str(poet.POET_BIN), "--model", str(weights), "--max-lines", str(max(2, lines)), "--max-tokens", str(20 * max(2, lines)),
-           "--temp", "0.85", "--top-p", "0.90", "--rep-penalty", "1.14", "--rng", str(secrets.randbits(63) or 1)]
-    seed = " ".join(re.findall(r"[A-Za-z',]+", before)[-5:])
-    code, out, _ = await poet.run_micro(cmd + (["--seed", seed] if seed else []))
-    return poet._clean_output(out) if code == 0 else ""
+    prompt = "\n\n".join(x for x in (before, first) if x)
+    text = await poet.continue_counselor(
+        who, prompt, max_tokens=max(28, 28 * lines), max_lines=max(2, lines + 1),
+        temp=0.85, top_p=0.90, rep_penalty=1.14,
+    )
+    text = re.split(r"\n\s*\n", text.lstrip("\n"))[0]
+    whole = re.match(r".*[.!?…](?=[\s\"'”’)]|$)", text, re.S)
+    text = whole.group(0) if whole else text
+    text = re.split(r"(?<=[.!?…])\s", text.strip())[0] if lines == 1 else text
+    if lines == 1 and len(re.findall(r"[^\W\d_]+", text)) < 3:
+        return ""
+    gap = "" if not first or text[:1] in " \n'’," else " "
+    return (text if (not first or first.endswith("\n")) else first + gap + text).strip() if re.search(r"\w", text) else ""
 
 
 def _theirs(what: str, who: str) -> list[dict[str, Any]]:
@@ -204,11 +209,12 @@ async def _journal(who: str, day: date) -> None:
 
 
 async def _table(who: str, day: date) -> None:
-    """A line left for the others, going on from the last one somebody else left."""
+    """A line left for the others, going on from the last one somebody else left. Any of the six may start it."""
     last = _on_the_table()
-    if last["who"] == who if last else who in FIRST_LINES:  # one of the small three starts it off
+    if last and last["who"] == who:
         return
-    line = await _go_on(who, last["line"] if last else "", lines=1)
+    first = "" if last else "On the kitchen table tonight:"
+    line = await _go_on(who, last["line"] if last else "", first, lines=1)
     if line:
         _put("INSERT INTO pinecone_table (sealed) VALUES (?)", (_seal({"who": who, "line": line}),))
 
@@ -257,6 +263,11 @@ async def _studio(who: str, day: date) -> None:
         studio.keep(kind, key, bars, mood)
 
 
+async def _walk(who: str, day: date) -> None:
+    import wandering
+    await wandering.out_with_a_candle(who)
+
+
 def _put(sql: str, values: tuple) -> None:
     conn = get_conn()
     try:
@@ -269,7 +280,7 @@ def _put(sql: str, values: tuple) -> None:
 async def free_time(who: str, day: date) -> None:
     """One resident's night off. The bunk is there from the first one; after that, any of these, or none of them."""
     await _bunk(who)
-    things = [(0.7, _journal), (0.5, _table), (0.3, _letterbox), (0.4, _lodge)]
+    things = [(0.7, _journal), (0.5, _table), (0.3, _letterbox), (0.4, _lodge), (0.4, _walk)]
     if who == "composer":
         things.append((0.4, _studio))
     random.shuffle(things)

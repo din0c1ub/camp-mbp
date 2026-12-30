@@ -7,6 +7,7 @@ Owner, 2026-12-26: "don't have any conditional jobs - they may continue with wha
 """
 from __future__ import annotations
 
+import random
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -23,6 +24,20 @@ def morning(now: datetime | None = None) -> datetime:
     now = now or datetime.now()
     seven = now.replace(hour=UNTIL, minute=0, second=0, microsecond=0)
     return seven if now < seven else seven + timedelta(days=1)
+
+
+def feels_like_it(who: str, often: float, now: datetime | None = None) -> bool:
+    """Whether today's a day for it, and whether it's time yet (Round 74: nobody clocks in at seven). The date decides, so a
+    restart doesn't change anybody's mind."""
+    now = now or datetime.now()
+    dice = random.Random(f"{who} {now.date().isoformat()}")
+    a_day_for_it, from_hour = dice.random() < often, dice.randint(UNTIL + 1, 17)
+    return a_day_for_it and now.hour >= from_hour and not hours(now)
+
+
+def this_hour(who: str, often: float, now: datetime | None = None) -> bool:
+    now = now or datetime.now()
+    return random.Random(f"{who} {now:%Y-%m-%d %H}").random() < often
 
 
 def asleep(who: str) -> dict[str, Any]:

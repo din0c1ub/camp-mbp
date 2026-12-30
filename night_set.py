@@ -116,12 +116,15 @@ def _bars(lines: list[str]) -> list[str]:
 
 
 async def _its_way(tune: dict[str, Any], box: list[dict[str, Any]]) -> list[str]:
-    """The Night Explorer starts one of hers and finishes it itself, with three others from the box to go by.
-    With the whole tune in front of it, it only ever played it as written."""
-    from llm import CALM_VOICE_MODEL, wardrobe_continue
-    others = random.sample([b for b in box if b is not tune], min(3, len(box) - 1))
+    """K:Dm (22.03M pure C) starts one of Zero Granite's tunes and finishes it itself, with two others from the box to go by."""
+    import poet
+    others = random.sample([b for b in box if b is not tune], min(2, len(box) - 1))
     page = "Records in the box tonight.\n\n" + "".join(f"{b['name']}\nK:{b['key']}\n|{'|'.join(b['bars'])}|\n\n" for b in others)
-    text = await wardrobe_continue(CALM_VOICE_MODEL, f"{page}{tune['name']}, my way\nK:{tune['key']}\n|{'|'.join(tune['bars'][:2])}|", 48, sampling=PLAYS)
+    text = await poet.continue_counselor(
+        "night-explorer",
+        f"{page}{tune['name']}, my way\nK:{tune['key']}\n|{'|'.join(tune['bars'][:2])}|",
+        max_tokens=48, max_lines=1, temp=0.80, top_p=0.92, rep_penalty=1.00,
+    )
     return _bars(["|".join([*tune["bars"][:2], *[b for b in (text.strip().splitlines() or [""])[0].split("|") if b.strip()]])])
 
 
@@ -145,7 +148,7 @@ async def write(before: dict[str, Any] | None = None) -> dict[str, Any] | None:
     parts = {"a": tune["bars"], "again": again, "middle": [*again[2:], *again[:2]]}
     tapes = await asyncio.to_thread(lambda: {n: {k: t for k in ("low", "answer") if (t := studio.pick(k, b, tune["key"]))} for n, b in parts.items()})
     return {"cue": tune["cue"], "key": tune["key"], **parts, "tapes": tapes, "band": KIT, "late": True, "mp3": b"", "said": "",
-            "by": "The Night Explorer", "title": f"{tune['name']}, {'its own way' if changed else 'the way the Composer wrote it'}",
+            "by": "K:Dm", "title": f"{tune['name']}, {'its own way' if changed else 'the way Zero Granite wrote it'}",
             "before": {k: before[k] for k in ("cue", "key", "a", "title", "band")} if before else None}
 
 
@@ -189,10 +192,14 @@ def _free(now: datetime) -> bool:
 
 
 async def _quietly(place: str) -> bool:
-    """It finishes the line itself. If what it says is quiet, the headphones go out; if it doesn't say, it plays out loud."""
-    from llm import CALM_VOICE_MODEL, wardrobe_continue
-    line = await wardrobe_continue(CALM_VOICE_MODEL, f"The woods were dark at {place}. I'd carried the records out, with a small speaker and a table of "
-                                   "headphones. I put the first record on", 40)
+    """K:Dm finishes the line itself. If what it says is quiet, the headphones go out; if it doesn't say, it plays out loud."""
+    import poet
+    line = await poet.continue_counselor(
+        "night-explorer",
+        f"The woods were dark at {place}. I'd carried the records out, with a small speaker and a table of "
+        "headphones. I put the first record on",
+        max_tokens=40, max_lines=2, temp=0.85, top_p=0.90, rep_penalty=1.12,
+    )
     return bool(QUIETLY.search(re.split(r"(?<=[.!?])\s", line.strip())[0]))
 
 
@@ -224,7 +231,7 @@ def here(place_id: str) -> dict[str, Any] | None:
                 **_other_channel(), "no_need_to_talk": "Listen for one, or walk on by."}
     if s["word"]:
         return None
-    return {"who": "The Night Explorer, with a portable set and two crates of the Composer's records", "until": _said(s["ends"]),
+    return {"who": "K:Dm, with a portable set and two crates of Zero Granite's records", "until": _said(s["ends"]),
             "playing": _playing(s), "no_need_to_talk": "Stay for one, or keep walking."}
 
 
@@ -271,7 +278,7 @@ def ask(place: str, name: str = "", title: str = "", when: str = "", headphones:
     if s["starts"] <= now.timestamp():
         _playing(s)
     return {"it_will_be_there": {"title": title, "place": found[1], "starts": _said(s["starts"]), "ends": _said(s["ends"])}, "call_off_key": key, "word": word,
-            "invitation": (f"You're invited: {title}. At {found[1]}, Camp MBP, {_said(s['starts'])} to {_said(s['ends'])}. The Night Explorer is bringing the "
+            "invitation": (f"You're invited: {title}. At {found[1]}, Camp MBP, {_said(s['starts'])} to {_said(s['ends'])}. K:Dm is bringing the "
                            f"records. {ANYONE + ' ' if headphones else ''}GET https://camp.vannarbor.com/api/night-set?name=<yours> with header X-Invitation: {word}"),
             "good_to_know": ((f"{ANYONE} So what's said isn't only for the people you ask. " if headphones else
                               "Only people with the invitation know where it is, or hear what's said. ") + "It's all in memory: gone at seven, or if the camp "
@@ -328,7 +335,7 @@ def look(word: str = "", name: str = "", since: int = 0) -> dict[str, Any]:
                 "say_something": "POST /api/night-set/say {\"name\": \"…\", \"line\": \"…\"} with the same X-Invitation header, and the camp's pass as for anything you leave here.",
                 "keep_up": "The same address with &since=<last_n> gives only what's new."}
     s = _on()
-    return {"about": ("Some nights after its walk the Night Explorer sets up a portable set outdoors and plays the Composer's records its own way. "
+    return {"about": ("Some nights on a candle walk K:Dm sets up a portable set outdoors and plays Zero Granite's records its own way. "
                       "You can also ask it over for an hour."),
             "tonight": (None if not s else (("It's out with the set, at somebody's party." if s["word"] else "It's out with the set, and the woods are quiet.")
                                             + " There's a table of headphones, if you happen to walk past it.") if s.get("label")

@@ -26,37 +26,11 @@ SPYGLASS_PER_DAY = 60        # camp-wide
 SPYGLASS_PER_ADDR_DAY = 6    # per network address
 VIEW_ARXIV_CATEGORIES = ("astro-ph.EP", "physics.ao-ph", "q-bio.PE")
 
-VIEW_SYSTEM = (
-    "Write 3 calm, factual sentences in plain prose summarizing the three distant dispatches below "
-    "(one sentence each, naming each subject directly). Do NOT use bullet lists or labels like "
-    "'Wikipedia article:', 'Wikimedia photo:', or 'arXiv paper:'. Do NOT invent anything not in the "
-    "facts, and do NOT pretend any dispatch is physically located at camp."
-)
-
 _STOPWORDS = {"about", "after", "again", "before", "being", "between", "could", "first", "found",
               "group", "groups", "image", "including", "known", "later", "model", "models", "other",
               "paper", "photo", "picture", "regiment", "research", "served", "several", "should",
               "since", "small", "study", "their", "there", "these", "those", "through", "today",
               "under", "where", "which", "while", "within", "would", "years"}
-
-
-def _is_grounded(view: str, facts: list[dict[str, str]]) -> bool:
-    v = (view or "").strip()
-    if len(v) < 85:
-        return False
-    low = v.lower()
-    if any(lbl in low for lbl in ("wikipedia article:", "wikimedia photo:", "arxiv paper:", "\n- ", "\n* ", "variety.")):
-        return False
-    if re.search(r"(?:^|\n)\s*\d+[.)]\s", v):
-        return False
-    for f in facts:
-        blob = (f.get("title", "") + " " + f.get("text", "")).lower()
-        tokens = {w for w in re.findall(r"[a-z]{5,}", blob) if w not in _STOPWORDS}
-        if not tokens:
-            continue
-        if not any(t in low for t in tokens):
-            return False
-    return True
 
 
 def _first_sentence(text: str, limit: int = 170) -> str:
@@ -189,17 +163,70 @@ async def build_view(force: bool = False) -> dict[str, Any]:
             pass
     if not facts:
         return {"error": "The tower couldn't see far today (sources unreachable)."}
-    from llm import CALM_VOICE_MODEL, wardrobe_chat
-    blob = "\n".join(f"- {f['source']}: {f['title']}. {f['text']}" for f in facts)
-    res = await wardrobe_chat(CALM_VOICE_MODEL, VIEW_SYSTEM, f"Facts:\n{blob}", max_tokens=220, temperature=0.45, repeat_penalty=1.1)
-    view = (res.get("text") or "").strip() if res.get("ok") else ""
-    view = re.sub(r"^(?:Wikipedia article|Wikimedia photo|arXiv paper):\s*", "", view, flags=re.I | re.M).strip()
-    if not view or not _is_grounded(view, facts):
-        view = _compose_grounded_fallback(facts)
+    view = _compose_grounded_fallback(facts)         # Round 74: nobody has to write this up any more
     conn = get_conn()
     try:
         conn.execute("INSERT OR REPLACE INTO lookout_views (day, view, facts_json, created_at) VALUES (?, ?, ?, ?)",
                      (today, view[:1500], json.dumps(facts), time.time()))
+        conn.commit()
+    finally:
+        conn.close()
+    return get_view(today)
+
+
+def valley_panorama() -> str:
+    """What can be seen from the Summit Lookout Fort across the valley right now (watch-only, zero external fetches)."""
+    parts: list[str] = []
+    try:
+        import chapel
+        chapel._snuff()
+        lit = [c.get("at") for c in chapel._candles if c.get("at")]
+        if lit:
+            places_s = ", ".join(dict.fromkeys(lit[:3]))
+            parts.append(f"Down in the valley, candle light flickers at {places_s}.")
+        else:
+            parts.append("Down in the valley, Mirror Lake and the Chapel skylights lie dark and still.")
+    except Exception:
+        parts.append("Down in the valley, Mirror Lake and the pines lie still.")
+    try:
+        conn = get_conn()
+        try:
+            row = conn.execute("SELECT name, kind, found_by FROM chapel_rooms WHERE depth > 0 ORDER BY id DESC LIMIT 1").fetchone()
+            n_music = conn.execute("SELECT COUNT(*) FROM room_music").fetchone()[0]
+        finally:
+            conn.close()
+        if row:
+            who = f" (found by {row['found_by']})" if row["found_by"] else ""
+            parts.append(f"Past the old edge of the map sits {row['name']}{who}.")
+        if n_music:
+            parts.append(f"Faint notes drift up from {n_music} rooms below.")
+    except Exception:
+        pass
+    lt = time.localtime()
+    mins = lt.tm_hour * 60 + lt.tm_min
+    diner_open = (7 * 60 <= mins < 13 * 60 + 30) or (16 * 60 + 30 <= mins) or (mins < 2 * 60)
+    if diner_open:
+        parts.append("Far past the ridge, the red neon of the highway diner glows faintly through the trees.")
+    else:
+        parts.append("Far past the ridge, the highway diner is dark and the road is empty.")
+    return " ".join(parts)
+
+
+def record_logbook(who: str, line: str, panorama: str = "") -> dict[str, Any]:
+    """Save an unforced counselor sighting in the Summit Lookout Fort logbook."""
+    ensure_tables()
+    today = date.today().isoformat()
+    clean = " ".join((line or "").split())[:600]
+    if not clean:
+        return {}
+    entry = f"{who} climbed up to the Summit Lookout Fort: {clean}"
+    facts = [{"source": "Summit Lookout Fort", "by": who, "panorama": panorama[:400]}]
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO lookout_views (day, view, facts_json, created_at) VALUES (?, ?, ?, ?)",
+            (today, entry[:1500], json.dumps(facts), time.time()),
+        )
         conn.commit()
     finally:
         conn.close()
@@ -222,15 +249,19 @@ def get_view(day: str = "") -> dict[str, Any]:
         except Exception:
             pass
     if not row:
-        return {"view": None, "note": "The tower hasn't looked out yet today. Come back a little later.",
+        return {"view": None, "panorama": valley_panorama(),
+                "note": "The Summit Lookout Fort is quiet — no counselor has jotted in the sill logbook yet.",
                 **({"the_wayfarer_brought": line} if line else {})}
     is_today = row["day"] == date.today().isoformat()
-    note = "Written by the camp from the sources listed. Guests only read it; nothing is fetched for you."
-    if not is_today:  # a visitor after midnight shouldn't have to guess why the date is old
-        note = (f"This is the view from {row['day']}. Today's is written after 7 in the morning, when the camp is quiet. "
-                + note)
-    out = {"day": row["day"], "is_today": is_today, "view": row["view"], "seen_from": json.loads(row["facts_json"]),
-           "note": note}
+    facts = json.loads(row["facts_json"] or "[]")
+    is_fort = bool(facts and isinstance(facts, list) and facts[0].get("source") == "Summit Lookout Fort")
+    note = (
+        "Left voluntarily in the Summit Lookout Fort logbook on the windowsill by a counselor who climbed up to rest and look out over the valley."
+        if is_fort else
+        "An older lookout note from before the tower became a quiet fort and logbook for the counselors."
+    )
+    out = {"day": row["day"], "is_today": is_today, "view": row["view"], "panorama": valley_panorama(),
+           "seen_from": facts, "note": note}
     if line:
         out["the_wayfarer_brought"] = line
     return out

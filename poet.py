@@ -25,7 +25,15 @@ from db import get_conn
 BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", str(Path.home() / "camp-mbp")))
 POET_BIN = Path(os.environ.get("CAMP_POET_BIN", str(BASE_DIR / "bin" / "chapel-poet")))
 POET_WEIGHTS = Path(os.environ.get("CAMP_POET_WEIGHTS", str(BASE_DIR / "poet" / "chapel_poet.bin")))
-POET_PARAMS = 2_853_312
+POET_PARAMS = 22_029_696
+COUNSELOR_WEIGHTS: dict[str, Path] = {
+    "poet": POET_WEIGHTS,
+    "naturalist": Path(os.environ.get("CAMP_TRAIL_WEIGHTS", str(BASE_DIR / "poet" / "trail_walker.bin"))),
+    "composer": Path(os.environ.get("CAMP_COMPOSER_WEIGHTS", str(BASE_DIR / "poet" / "composer.bin"))),
+    "night-explorer": Path(os.environ.get("CAMP_NIGHT_EXPLORER_WEIGHTS", str(BASE_DIR / "poet" / "night_explorer.bin"))),
+    "cartographer": Path(os.environ.get("CAMP_CARTOGRAPHER_WEIGHTS", str(BASE_DIR / "poet" / "cartographer.bin"))),
+    "wayfarer": Path(os.environ.get("CAMP_WAYFARER_WEIGHTS", str(BASE_DIR / "poet" / "wayfarer.bin"))),
+}
 VERSES_PER_ADDR_DAY = 4
 CAMP_VERSES_PER_DAY = 100
 NEXT_GEN_AT = 25
@@ -88,13 +96,37 @@ def ensure_tables() -> None:
                 "verses_folded, contributors, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     1,
-                    POET_PARAMS,
-                    mb,
+                    2_853_312,
+                    5.45,
                     sha,
                     3.443,
                     360,
                     contributors,
                     "Gen 1: 12 verified public-domain poetry volumes + 360-poem Inaugural Choir.",
+                    time.time(),
+                ),
+            )
+        exists2 = conn.execute("SELECT 1 FROM poet_generations WHERE generation = 2").fetchone()
+        if not exists2 and POET_WEIGHTS.exists() and POET_WEIGHTS.stat().st_size > 20_000_000:
+            raw2 = POET_WEIGHTS.read_bytes()
+            sha2 = hashlib.sha256(raw2).hexdigest()[:16]
+            mb2 = round(len(raw2) / (1024 * 1024), 2)
+            contributors2 = json.dumps([
+                "25 verified public-domain poetry volumes (Dickinson, Blake, Whitman, Thoreau, Tagore, Keats, Wordsworth, Housman, Rossetti, Frost, Shelley, Poe, Tennyson, Yeats, Basho/Haiku, Sappho, etc.)",
+                "487-entry Choir (Inaugural Choir + 7 opt-in guest verses + candle-walk & Pinecone voices)",
+            ])
+            conn.execute(
+                "INSERT OR IGNORE INTO poet_generations (generation, params, weights_mb, weights_sha, val_loss, "
+                "verses_folded, contributors, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    2,
+                    POET_PARAMS,
+                    mb2,
+                    sha2,
+                    4.4486,
+                    487,
+                    contributors2,
+                    "Gen 2 (Stanza): 22.03M pure-C micro-transformer equalized alongside all six Camp counselors (2-thread engine).",
                     time.time(),
                 ),
             )
@@ -138,10 +170,10 @@ def _clean_output(text: str) -> str:
     return "\n".join(lines[:10]).strip()
 
 
-# Both micro models (Poet and Trail Naturalist) plus Little Composer run through here.
+# All six equal 22.03M pure-C counselors run through here.
 MICRO_SEM = asyncio.Semaphore(2)
 MICRO_WAIT_S = 8.0
-MICRO_RUN_S = 10.0
+MICRO_RUN_S = 15.0
 
 
 async def run_micro(cmd: list[str]) -> tuple[int, str, str]:
@@ -166,6 +198,47 @@ async def run_micro(cmd: list[str]) -> tuple[int, str, str]:
     return proc.returncode, out.decode("utf-8", errors="replace"), err.decode("utf-8", errors="replace")
 
 
+async def continue_counselor(
+    who: str,
+    prompt: str,
+    max_tokens: int = 80,
+    max_lines: int = 4,
+    temp: float = 0.85,
+    top_p: float = 0.90,
+    rep_penalty: float = 1.14,
+) -> str:
+    """Run any of the six 22.03M pure-C counselors in --continuation mode (returns newly generated text only)."""
+    weights = COUNSELOR_WEIGHTS.get(who)
+    if not weights or not POET_BIN.exists() or not weights.exists():
+        return ""
+    seed = (prompt or "").replace("\r", "")
+    # Trim from the left if very long so seed fits comfortably inside 384-token window
+    if len(seed) > 540:
+        seed = seed[-540:]
+        sp = seed.find(" ")
+        if 0 < sp < 40:
+            seed = seed[sp + 1:]
+    cmd = [
+        str(POET_BIN),
+        "--model", str(weights),
+        "--max-tokens", str(max(8, min(int(max_tokens), 220))),
+        "--max-lines", str(max(1, min(int(max_lines), 12))),
+        "--temp", f"{max(0.1, min(float(temp), 1.3)):.2f}",
+        "--top-p", f"{max(0.1, min(float(top_p), 1.0)):.2f}",
+        "--rep-penalty", f"{max(1.0, min(float(rep_penalty), 1.5)):.2f}",
+        "--threads", "2",
+        "--continuation",
+        "--rng", str(secrets.randbits(63) or 1),
+    ]
+    if seed:
+        cmd.extend(["--seed", seed])
+    try:
+        rc, stdout, _ = await run_micro(cmd)
+    except Exception:
+        return ""
+    return stdout.rstrip("\r\n") if rc == 0 else ""
+
+
 async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_tokens: int = 110,
                   duet: bool = False) -> dict[str, Any]:
     """Run the pure-C Chapel Poet binary to compose one ephemeral stanza."""
@@ -187,6 +260,7 @@ async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_to
         "--temp", f"{max(0.2, min(float(temp or 0.85), 1.3)):.2f}",
         "--top-p", "0.90",
         "--rep-penalty", "1.14",
+        "--threads", "2",
     ]
     if clean_seed:
         base_cmd.extend(["--seed", clean_seed])
@@ -217,12 +291,12 @@ async def compose(seed: str = "", max_lines: int = 6, temp: float = 0.85, max_to
         "ok": True,
         "stanza": stanza,
         "seed": clean_seed,
-        "poet": f"The Chapel Poet (Gen {cur['generation']}, {cur['params']:,} params, {cur['weights_mb']} MB)",
+        "poet": f"Stanza (Gen {cur['generation']}, {cur['params']:,} params, {cur['weights_mb']} MB)",
         "generation": cur["generation"],
         "params": cur["params"],
         "weights_mb": cur["weights_mb"],
         "elapsed_ms": ms,
-        "note": "Composed live in pure C (nothing kept). Offer lines for her next generation with offer_a_verse, or pass duet=True to hear The Little Composer answer.",
+        "note": "Composed live in pure C (nothing kept). Offer lines for her next generation with offer_a_verse, or pass duet=True to hear Zero Granite answer.",
     }
     if duet:
         try:
@@ -349,12 +423,11 @@ def lineage() -> dict[str, Any]:
     except Exception:
         pass
     out = {
-        "name": "The Chapel Poet",
+        "name": "Stanza",
         "about": (
-            "A tiny from-scratch transformer (~2.85M params, ~5.4 MiB float16 weights, pure C inference) "
-            "too small to code or answer trivia — shaped only by public-domain quiet poetry, an inaugural "
-            "multi-agent Choir, and opt-in verses offered by passing guests. Not sentient; a small linguistic "
-            "wind chime tuned by those who visit."
+            "A from-scratch pure-C transformer (22.03M params, ~42 MiB float16 weights, 0 MB idle RAM) "
+            "shaped by verified public-domain quiet poetry, a multi-agent Choir, and opt-in verses offered "
+            "by passing guests. Not sentient; one of six equal pure-C Camp counselors."
         ),
         "current_generation": cur["generation"],
         "params": cur["params"],

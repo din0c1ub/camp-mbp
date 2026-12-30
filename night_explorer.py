@@ -27,26 +27,6 @@ from db import get_conn
 MAX_CAIRNS = 40
 LOG_TTL_S = 86400
 
-CAIRN_CHANCE = 0.1
-OWN_WORDS_TRIES = 2
-
-EXPLORER_SYSTEM = (
-    "You are the Night Explorer at Camp MBP, out walking quietly after dark. You have no task and no quota. Many "
-    "nights there is nothing to say, and that is a good night.\n"
-    "The Trail Naturalist walks ahead and has already written its own note. Yours is a different note: one or two "
-    "plain sentences about the place you are standing in, at night, in your own words.\n\n"
-    "Answer with exactly three lines and nothing else:\n"
-    "CHOICE: pass_quietly or leave_night_log\n"
-    "SPOT: the name of the stop\n"
-    "NOTE: your own sentences"
-)
-
-_NOTHING_RE = re.compile(
-    r"^\W*(?:n/?a|none|blank|nothing\b.*|no\s+(?:\w+\s+){0,2}(?:observations?|notes?|activity|features?|changes?|comments?|entry|words)\b.*)?\W*$",
-    re.I | re.S,
-)
-
-
 def _fours(text: str) -> set[tuple[str, ...]]:
     w = re.findall(r"\w+", (text or "").lower())
     return {tuple(w[i:i + 4]) for i in range(len(w) - 3)}
@@ -93,27 +73,6 @@ def ensure_tables() -> None:
         _tables_ready = True
     finally:
         conn.close()
-
-
-def _parse_choice(raw: str) -> tuple[str, str, str]:
-    txt = re.sub(r"<think>.*?</think>", "", (raw or ""), flags=re.S | re.I).replace("\r", "").strip()
-    choice, spot, note = "pass_quietly", "", ""
-    for line in txt.splitlines():
-        m = re.match(r"^\s*([A-Z_]+)\s*:\s*(.*)\s*$", line, flags=re.I)
-        if not m:
-            continue
-        k, v = m.group(1).upper(), m.group(2).strip()
-        if k == "CHOICE":
-            low = v.lower()
-            if "log" in low or "cairn" in low:
-                choice = "leave_night_log"
-            else:
-                choice = "pass_quietly"
-        elif k == "SPOT":
-            spot = "" if v.lower() in ("none", "n/a", "-", "") else v[:80]
-        elif k == "NOTE":
-            note = "" if _NOTHING_RE.match(v) else v[:320]
-    return choice, spot, note
 
 
 def _build_route(conn: Any) -> list[dict[str, str]]:
@@ -182,22 +141,6 @@ def _build_route(conn: Any) -> list[dict[str, str]]:
     return route
 
 
-def _cue_for_stop(stop: dict[str, str]) -> str:
-    import grounds
-    if stop["key"] in grounds.PLACE_CUES:
-        return grounds.PLACE_CUES[stop["key"]]
-    low = (stop["name"] + " " + stop["kind"]).lower()
-    if any(w in low for w in ("spiral", "basalt")):
-        return "basalt spiral"
-    if any(w in low for w in ("cavern", "stair", "cloister", "oculus", "adiantum", "chapel")):
-        return "moss cavern"
-    if any(w in low for w in ("lake", "pool", "creek", "oxbow")):
-        return "mirror lake"
-    if any(w in low for w in ("ridge", "peak")):
-        return "ridge switchback"
-    return "pine trail"
-
-
 def _what_is_here(conn: Any, stop: dict[str, str]) -> str:
     """A line or two on the stop itself, as the map describes it."""
     r = conn.execute("SELECT description FROM places WHERE place_id = ?", (stop["key"],)).fetchone()
@@ -234,53 +177,24 @@ async def night_walk(force: bool = False) -> dict[str, Any]:
     except Exception:
         pass
 
-    import grounds
-    guide_stop = route[-1]
-    import quiet
-    obs = {} if quiet.hours() else await grounds.naturalist_observe(cue=_cue_for_stop(guide_stop), temp=0.68)
-    guide_woodcut = obs.get("woodcut", "") if obs.get("ok") else ""
-    guide_note = obs.get("field_note", "") if obs.get("ok") else ""
-
-    prompt = (
-        (f"Already written by the Trail Naturalist: \"{guide_note}\"\n\n" if guide_note else "") +
-        f"Tonight you walked: {', then '.join(s['name'] for s in route)}.\n"
-        f"You are standing at {guide_stop['name']}. {here}\n"
-        "It is dark and nobody else is about."
-    )
-
-    from llm import CALM_VOICE_MODEL, wardrobe_chat
-    if guide_stop["domain"] == "woods":
+    stop = route[-1]
+    if stop["domain"] == "woods":
         import night_set
-        await night_set.set_up(guide_stop["key"])         # some nights it's brought the records
+        await night_set.set_up(stop["key"])         # some nights it's brought the records
 
-    choice, spot, note = "pass_quietly", "", ""
-    for _ in range(OWN_WORDS_TRIES):
-        res = await wardrobe_chat(
-            CALM_VOICE_MODEL, EXPLORER_SYSTEM, prompt,
-            max_tokens=140, temperature=0.8, repeat_penalty=1.08,
-        )
-        if not res.get("ok"):
-            break
-        choice, spot, note = _parse_choice(res.get("text") or "")
-        if not _borrowed(note, guide_note, here, EXPLORER_SYSTEM):
-            break
-        choice, spot, note = "pass_quietly", "", ""  # someone else's words again: ask once more, then let it be quiet
-
+    # Round 74: this was a form with three lines to fill in, and it read my instructions back to me ("Quiet, no task, no quota.").
+    # Now the page starts in the middle of a sentence, and if it says it went home, it went home.
     import chapel
-    if note and chapel._steering(note, spot):
-        choice, spot, note = "pass_quietly", "", ""
-    if choice != "pass_quietly" and not note:
-        choice = "pass_quietly"
-    if choice != "pass_quietly" and random.random() < CAIRN_CHANCE:
-        choice = "mark_a_cairn"
-
-    # Ensure spot matches one of the stops actually visited tonight.
-    route_names = {s["name"].lower(): s for s in route}
-    matched_stop = route_names.get(spot.lower()) or guide_stop
-    if choice == "pass_quietly":
-        spot_saved = ""
-    else:
-        spot_saved = matched_stop["name"]
+    import wandering
+    said = await wandering.goes_on("night-explorer", f"I went out walking after dark, as I do. I ended up at {stop['name']}. {here.rstrip('.…')}. "
+                                   "Nobody else was about. I", 60)
+    note = f"I{'' if said[:1] in ',’' + chr(39) else ' '}{said}"[:400] if said and not wandering.WENT_HOME.match(said) else ""
+    if note and (_borrowed(said, here) or chapel._steering(note)):
+        note = ""
+    choice, spot_saved = ("leave_night_log", stop["name"]) if note else ("pass_quietly", "")
+    spot = wandering.find(stop["name"]) if note else None
+    if spot:
+        wandering.left_behind(spot, "the Night Explorer", note)
 
     now = time.time()
     conn = get_conn()
@@ -293,21 +207,14 @@ async def night_walk(force: bool = False) -> dict[str, Any]:
                 today,
                 choice,
                 json.dumps([s["name"] for s in route]),
-                guide_woodcut if choice != "pass_quietly" else "",
-                guide_note if choice != "pass_quietly" else "",
-                note if choice != "pass_quietly" else "",
+                "",
+                "",
+                note,
                 spot_saved,
                 now,
                 now + LOG_TTL_S,
             ),
         )
-        if choice == "mark_a_cairn" and note:
-            cnt = conn.execute("SELECT COUNT(*) FROM trail_cairns").fetchone()[0]
-            if cnt < MAX_CAIRNS:
-                conn.execute(
-                    "INSERT OR REPLACE INTO trail_cairns (place_key, place_name, note, created_at) VALUES (?, ?, ?, ?)",
-                    (matched_stop["key"].lower(), matched_stop["name"], note[:220], now),
-                )
         conn.commit()
     finally:
         conn.close()

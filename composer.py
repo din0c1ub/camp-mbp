@@ -23,7 +23,7 @@ BASE_DIR = Path(os.environ.get("CAMP_BASE_DIR", str(Path.home() / "camp-mbp")))
 BIN_PATH = Path(os.environ.get("CAMP_POET_BIN", str(BASE_DIR / "bin" / "chapel-poet")))
 COMPOSER_WEIGHTS = Path(os.environ.get("CAMP_COMPOSER_WEIGHTS", str(BASE_DIR / "poet" / "composer.bin")))
 COMPOSER_META = Path(os.environ.get("CAMP_COMPOSER_META", str(BASE_DIR / "poet" / "composer_meta.json")))
-DEFAULT_PARAMS = 6_689_024
+DEFAULT_PARAMS = 22_029_696
 COMPOSE_TRIES = 3
 MIN_DUET_WORDS = 5
 
@@ -62,8 +62,8 @@ def _load_meta() -> dict[str, Any]:
         sha = hashlib.sha256(raw).hexdigest()[:16]
         mb = round(len(raw) / (1024 * 1024), 2)
     return {
-        "name": "The Little Composer",
-        "generation": 1,
+        "name": "Zero Granite",
+        "generation": 2,
         "params": DEFAULT_PARAMS,
         "weights_mb": mb,
         "weights_sha": sha,
@@ -137,6 +137,7 @@ async def compose_piece(cue: str = "", seed_text: str = "", temp: float = 0.72) 
         "--temp", f"{max(0.2, min(float(temp or 0.72), 1.2)):.2f}",
         "--top-p", "0.88",
         "--rep-penalty", "1.06",
+        "--threads", "2",
     ]
     abc_score, duet, stderr, rc = "", "", "", 0
     try:
@@ -167,9 +168,9 @@ async def compose_piece(cue: str = "", seed_text: str = "", temp: float = 0.72) 
         "cue_from": cue_from,
         "abc_score": abc_score,
         "duet": duet,
-        "composer": f"The Little Composer (Gen {meta.get('generation', 1)}, {meta.get('params', DEFAULT_PARAMS):,} params, {meta.get('weights_mb', 12.78)} MB)",
+        "composer": f"{meta.get('name', 'Zero Granite')} (Gen {meta.get('generation', 2)}, {meta.get('params', DEFAULT_PARAMS):,} params, {meta.get('weights_mb', 42.04)} MB)",
         "params": meta.get("params", DEFAULT_PARAMS),
-        "weights_mb": meta.get("weights_mb", 12.78),
+        "weights_mb": meta.get("weights_mb", 42.04),
         "elapsed_ms": ms,
         "note": "Composed live in pure C (nothing kept). She doesn't hear your words themselves, only one of her 8 cues (see cue_from). Paste `abc_score` into any ABC music player to hear the 4 bars.",
     }
@@ -178,16 +179,15 @@ async def compose_piece(cue: str = "", seed_text: str = "", temp: float = 0.72) 
 def lineage() -> dict[str, Any]:
     meta = _load_meta()
     return {
-        "name": meta.get("name", "The Little Composer"),
+        "name": meta.get("name", "Zero Granite"),
         "about": (
-            "A larger ~6.69M-parameter pure-C micro-model sharing the exact `chapel-poet` C binary. "
-            "Trained on early computing, optics, acoustics, scientific prose, and light-opera libretti "
-            "(Babbage, Faraday, Somerville, Huygens, Newton, Franklin, Abbott, Gilbert) plus a 480-entry "
-            "ABC-melody and 2-voice duet Choir. Pairs with the Chapel Poet via `listen_to_the_poet(duet=True)`."
+            "A 22.03M-parameter pure-C micro-model sharing the 2-thread `chapel-poet` C binary (0 MB idle RAM). "
+            "Trained on 19 verified books of early computing, acoustics, optics, and opera libretti plus a "
+            "1,190-entry ABC-melody, studio-tape, and duet Choir. Pairs with Stanza via `listen_to_the_poet(duet=True)`."
         ),
-        "generation": meta.get("generation", 1),
+        "generation": meta.get("generation", 2),
         "params": meta.get("params", DEFAULT_PARAMS),
-        "weights_mb": meta.get("weights_mb", 12.78),
+        "weights_mb": meta.get("weights_mb", 42.04),
         "weights_sha": meta.get("weights_sha", ""),
         "val_loss": meta.get("best_val_loss", 0.0),
         "pd_entries": meta.get("pd_entries", 0),
@@ -383,7 +383,7 @@ def get_room_music(room_key_or_name: str) -> dict[str, Any] | None:
         return None
     meta = _load_meta()
     return {
-        "composer": f"The Little Composer (Gen {meta.get('generation', 1)}, {meta.get('params', DEFAULT_PARAMS):,} params)",
+        "composer": f"{meta.get('name', 'Zero Granite')} (Gen {meta.get('generation', 2)}, {meta.get('params', DEFAULT_PARAMS):,} params)",
         "key": row["key_sig"],
         "acoustic_note": row["acoustic_note"],
         "abc_score": row["abc_score"],
@@ -528,7 +528,7 @@ def list_soundscape(domain: str = "all") -> dict[str, Any]:
     return {
         "about": (
             "Garden of Memory soundscape: every Chapel room and outer Camp clearing/ruin carries a living "
-            "4-bar ABC piece composed by The Little Composer (6.69M, pure C), slowly rotating one room a day "
+            "4-bar ABC piece composed by Zero Granite (22.03M, pure C), slowly rotating one room a day "
             "and bleeding faintly through adjoining archways and the mossy Mirror Lake stair."
         ),
         "domain_filter": dom,

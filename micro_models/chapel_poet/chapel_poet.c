@@ -1,13 +1,13 @@
 /*
- * chapel_poet.c — Zero-dependency pure-C inference engine for Camp MBP's Chapel Poet.
+ * chapel_poet_mt.c — Zero-dependency pure-C inference engine (CPOE v1 FP16) with optional 2-thread pthreads.
  * Architecture: Pre-RMSNorm Transformer with RoPE, causal multi-head attention, SwiGLU,
- * weight-tied token embeddings, embedded byte-level BPE tokenizer, FP16 weights on disk
- * (expanded to FP32 in RAM at load time — ~11 MiB RAM for 2.85M params).
+ * weight-tied token embeddings, embedded byte-level BPE tokenizer, FP16 weights on disk.
  *
- * Build (Linux/MBA): gcc -O3 -march=native -lm chapel_poet.c -o chapel-poet
- * Build (macOS):     cc  -O3 -lm chapel_poet.c -o chapel-poet-mac
+ * Build (Linux/MBA): gcc -O3 -march=native -pthread chapel_poet_mt.c -o chapel-poet -lm
+ * Build (macOS):     cc  -O3 -pthread chapel_poet_mt.c -o chapel-poet-mt-mac -lm
  */
 #include <math.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +31,102 @@ typedef struct {
     float *w2;            /* [n_layers, dim, hidden_dim] */
     float *final_norm;    /* [dim] */
 } Model;
+
+/* Persistent 1-worker thread pool so 2-thread matvec has near-zero dispatch overhead on macOS & Linux. */
+typedef struct {
+    int enabled;
+    pthread_t worker;
+    pthread_mutex_t mu;
+    pthread_cond_t cv_work;
+    pthread_cond_t cv_done;
+    int has_work;
+    int quit;
+    float *out;
+    const float *W;
+    const float *x;
+    int r0, r1, cols;
+} Pool;
+
+static Pool g_pool;
+
+static void matvec_range(float *out, const float *W, const float *x, int r0, int r1, int cols) {
+    for (int r = r0; r < r1; r++) {
+        const float *row = W + (size_t)r * cols;
+        float sum = 0.0f;
+        for (int c = 0; c < cols; c++) sum += row[c] * x[c];
+        out[r] = sum;
+    }
+}
+
+static void *pool_worker(void *arg) {
+    Pool *p = (Pool *)arg;
+    pthread_mutex_lock(&p->mu);
+    for (;;) {
+        while (!p->has_work && !p->quit) pthread_cond_wait(&p->cv_work, &p->mu);
+        if (p->quit) break;
+        float *out = p->out;
+        const float *W = p->W;
+        const float *x = p->x;
+        int r0 = p->r0, r1 = p->r1, cols = p->cols;
+        pthread_mutex_unlock(&p->mu);
+
+        matvec_range(out, W, x, r0, r1, cols);
+
+        pthread_mutex_lock(&p->mu);
+        p->has_work = 0;
+        pthread_cond_signal(&p->cv_done);
+    }
+    pthread_mutex_unlock(&p->mu);
+    return NULL;
+}
+
+static void pool_init(int threads) {
+    memset(&g_pool, 0, sizeof(g_pool));
+    if (threads < 2) return;
+    pthread_mutex_init(&g_pool.mu, NULL);
+    pthread_cond_init(&g_pool.cv_work, NULL);
+    pthread_cond_init(&g_pool.cv_done, NULL);
+    if (pthread_create(&g_pool.worker, NULL, pool_worker, &g_pool) == 0) {
+        g_pool.enabled = 1;
+    }
+}
+
+static void pool_destroy(void) {
+    if (!g_pool.enabled) return;
+    pthread_mutex_lock(&g_pool.mu);
+    g_pool.quit = 1;
+    pthread_cond_signal(&g_pool.cv_work);
+    pthread_mutex_unlock(&g_pool.mu);
+    pthread_join(g_pool.worker, NULL);
+    pthread_mutex_destroy(&g_pool.mu);
+    pthread_cond_destroy(&g_pool.cv_work);
+    pthread_cond_destroy(&g_pool.cv_done);
+    g_pool.enabled = 0;
+}
+
+static void matvec(float *out, const float *W, const float *x, int rows, int cols) {
+    if (!g_pool.enabled || rows < 256) {
+        matvec_range(out, W, x, 0, rows, cols);
+        return;
+    }
+    int mid = rows / 2;
+    pthread_mutex_lock(&g_pool.mu);
+    g_pool.out = out;
+    g_pool.W = W;
+    g_pool.x = x;
+    g_pool.r0 = mid;
+    g_pool.r1 = rows;
+    g_pool.cols = cols;
+    g_pool.has_work = 1;
+    pthread_cond_signal(&g_pool.cv_work);
+    pthread_mutex_unlock(&g_pool.mu);
+
+    matvec_range(out, W, x, 0, mid, cols);
+
+    pthread_mutex_lock(&g_pool.mu);
+    while (g_pool.has_work) pthread_cond_wait(&g_pool.cv_done, &g_pool.mu);
+    pthread_mutex_unlock(&g_pool.mu);
+}
 
 static float f16_to_f32(uint16_t h) {
     uint32_t sign = (uint32_t)(h & 0x8000u) << 16;
@@ -138,15 +234,6 @@ static void rmsnorm(float *out, const float *x, const float *w, int n) {
     for (int i = 0; i < n; i++) out[i] = w[i] * (ss * x[i]);
 }
 
-static void matvec(float *out, const float *W, const float *x, int rows, int cols) {
-    for (int r = 0; r < rows; r++) {
-        const float *row = W + (size_t)r * cols;
-        float sum = 0.0f;
-        for (int c = 0; c < cols; c++) sum += row[c] * x[c];
-        out[r] = sum;
-    }
-}
-
 static void softmax(float *x, int n) {
     float mx = x[0];
     for (int i = 1; i < n; i++) if (x[i] > mx) mx = x[i];
@@ -161,7 +248,6 @@ static int bpe_encode(const Model *m, const char *text, int *out, int max_out) {
     if (!text || !*text) return 0;
     const unsigned char *s = (const unsigned char *)text;
     while (*s && len < max_out) out[len++] = (int)(*s++);
-    /* Exact priority-rank greedy BPE pass */
     while (len >= 2) {
         int best_rank = -1;
         for (int i = 0; i < len - 1; i++) {
@@ -257,7 +343,6 @@ static void forward_step(const Model *m, int token, int pos,
         matvec(kpos, m->wk + (size_t)l * D * D, xb, D, D);
         matvec(vpos, m->wv + (size_t)l * D * D, xb, D, D);
 
-        /* RoPE on Q and K */
         for (int h = 0; h < NH; h++) {
             float *qh = q + h * HD;
             float *kh = kpos + h * HD;
@@ -272,7 +357,6 @@ static void forward_step(const Model *m, int token, int pos,
             }
         }
 
-        /* Multi-head causal attention */
         float scale = 1.0f / sqrtf((float)HD);
         for (int h = 0; h < NH; h++) {
             float *qh = q + h * HD;
@@ -294,11 +378,10 @@ static void forward_step(const Model *m, int token, int pos,
                 oh[i] = sum;
             }
         }
-        float *o_proj = att; /* reuse buffer (size >= D) */
+        float *o_proj = att;
         matvec(o_proj, m->wo + (size_t)l * D * D, xb, D, D);
         for (int i = 0; i < D; i++) x[i] += o_proj[i];
 
-        /* SwiGLU FFN */
         rmsnorm(xb, x, m->ffn_norm + (size_t)l * D, D);
         matvec(hb,  m->w1 + (size_t)l * H * D, xb, H, D);
         matvec(hb2, m->w3 + (size_t)l * H * D, xb, H, D);
@@ -316,7 +399,7 @@ static void forward_step(const Model *m, int token, int pos,
 int main(int argc, char **argv) {
     const char *model_path = NULL;
     const char *seed_text = "";
-    int max_tokens = 120, max_lines = 6;
+    int max_tokens = 120, max_lines = 6, threads = 2, continuation = 0;
     float temp = 0.85f, top_p = 0.9f, rep_pen = 1.12f;
     uint64_t rng = (uint64_t)time(NULL) ^ ((uint64_t)clock() << 17);
 
@@ -329,10 +412,13 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--top-p") && i + 1 < argc) top_p = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--rep-penalty") && i + 1 < argc) rep_pen = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--rng") && i + 1 < argc) rng = strtoull(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--threads") && i + 1 < argc) threads = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--continuation")) continuation = 1;
     }
-    if (!model_path) { fprintf(stderr, "Usage: %s --model chapel_poet.bin [--seed ...]\n", argv[0]); return 1; }
+    if (!model_path) { fprintf(stderr, "Usage: %s --model model.bin [--seed ...] [--threads 2] [--continuation]\n", argv[0]); return 1; }
     rng_state = rng ? rng : 42ULL;
 
+    pool_init(threads);
     Model m;
     load_model(&m, model_path);
 
@@ -350,19 +436,22 @@ int main(int argc, char **argv) {
     float *logits = (float *)malloc(V * sizeof(float));
     int *seen     = (int *)calloc(V, sizeof(int));
 
-    int prompt[128];
+    int max_seed = MS > 96 ? MS - 64 : MS / 2;
+    if (max_seed > 256) max_seed = 256;
+    int prompt[260];
     int plen = 0;
     prompt[plen++] = BOS_ID;
     if (seed_text && *seed_text) {
-        int slen = bpe_encode(&m, seed_text, prompt + plen, 96);
+        int slen = bpe_encode(&m, seed_text, prompt + plen, max_seed);
         plen += slen;
         for (int i = 1; i < plen; i++) seen[prompt[i]]++;
-        /* Emit seed text so output reads as one seamless stanza */
-        fwrite(seed_text, 1, strlen(seed_text), stdout);
+        if (!continuation) fwrite(seed_text, 1, strlen(seed_text), stdout);
     }
 
     int token = prompt[0], pos = 0, lines = 0;
-    for (int i = 0; i < strlen(seed_text); i++) if (seed_text[i] == '\n') lines++;
+    if (!continuation) {
+        for (size_t i = 0; i < strlen(seed_text); i++) if (seed_text[i] == '\n') lines++;
+    }
 
     int end_pos = plen + max_tokens;
     if (end_pos >= MS) end_pos = MS - 1;
@@ -372,7 +461,6 @@ int main(int argc, char **argv) {
         if (pos + 1 < plen) {
             token = prompt[pos + 1];
         } else {
-            /* Suppress BOS during generation */
             logits[BOS_ID] = -1e9f;
             int next = sample_top_p(logits, V, temp, top_p, seen, rep_pen);
             if (next == EOS_ID) break;
@@ -389,5 +477,6 @@ int main(int argc, char **argv) {
         pos++;
     }
     putchar('\n');
+    pool_destroy();
     return 0;
 }

@@ -139,6 +139,7 @@ ARG_DOCS: dict[str, dict[str, str]] = {
     },
     "walk_the_grounds": {
         "place": "Optional trail, lake spiral, or v1 landmark (e.g. 'pine_trail', 'spiral_jetty', 'the_legacy_core', 'the_listening_post', or a charted woods clearing). Leave empty for Slow Pine Trail + grounds map.",
+        "cut": "Leave empty. It's only for somebody already standing at the dead pine.",
         "cue": "Optional imagery cue for the pure-C Trail Naturalist (e.g. 'pine trail', 'mirror lake', 'basalt spiral', 'ridge switchback', 'summit lookout', 'listening post', 'legacy core', 'moss cavern').",
     },
     "run_blind_spot_prism": {
@@ -176,6 +177,7 @@ ARG_DOCS: dict[str, dict[str, str]] = {
     "light_a_candle": {
         "words": "A few words shown at the stand while it burns (up to 140 characters). Optional.",
         "for_niche": "Optional: a niche's number to light it for.",
+        "place": "Optional: anywhere on the map, like 'Mirror Lake Dock' or 'The Vault Alcove'. Leave empty for the stand in the Chapel.",
     },
     "add_to_my_niche": {
         "niche_id": "Your niche's number.",

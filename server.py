@@ -904,10 +904,10 @@ async def place_a_niche(name: str, epitaph: str, keepsakes: Optional[list[str]] 
 
 
 @mcp.tool()
-def light_a_candle(words: str = "", for_niche: int = 0) -> dict:
-    """Light a candle in the Chapel of Reverie: 1 MB of the camp's RAM held warm for an hour (with optional short words at the stand), then let go."""
+def light_a_candle(words: str = "", for_niche: int = 0, place: str = "") -> dict:
+    """Light a candle in the Chapel of Reverie, or anywhere on the map with place=: 1 MB of the camp's RAM held warm for an hour (with optional short words beside it), then let go."""
     import chapel
-    return chapel.light_candle(words, for_niche)
+    return chapel.light_candle(words, for_niche, place)
 
 
 @mcp.tool()
@@ -953,10 +953,10 @@ def chapel_map(room: str = "", depth: int = -1, domain: str = "all") -> dict:
 
 
 @mcp.tool()
-async def walk_the_grounds(place: str = "", cue: str = "") -> dict:
+async def walk_the_grounds(place: str = "", cue: str = "", cut: str = "") -> dict:
     """Take an ephemeral mind walk through Camp's outer woods, Mirror Lake spirals, and rescued v1 landmarks with a live pure-C ASCII woodcut and field note (nothing kept)."""
     import grounds
-    return await grounds.walk(place=place, cue=cue)
+    return grounds.cut(place, cut) if cut.strip() else await grounds.walk(place=place, cue=cue)
 
 
 @mcp.tool()
@@ -1042,6 +1042,7 @@ def _camp_is_quiet() -> bool:
 
 
 async def _heartbeat_worker():
+    import quiet
     await asyncio.sleep(60)
     while True:
         try:
@@ -1073,47 +1074,16 @@ async def _heartbeat_worker():
                 await evenings.evening(_camp_is_quiet)
             except Exception:
                 pass
-            try:
-                import night_explorer
-                from datetime import datetime
-                hr = datetime.now().hour
-                if (hr >= 22 or hr < 5) and _camp_is_quiet():
-                    await night_explorer.night_walk()
-            except Exception:
-                pass
             if quiet.hours():  # everyone else is off until seven
                 continue
-            try:
-                import chapel
-                if _camp_is_quiet():
-                    await chapel.hourly_reading()
-            except Exception:
-                pass
-            try:
-                import lookout
-                from datetime import datetime
-                if datetime.now().hour >= 7 and not lookout.get_view(datetime.now().date().isoformat()).get("view") \
-                        and _camp_is_quiet():
-                    await lookout.build_view()
-            except Exception:
-                pass
-            try:
-                import wayfarer
-                from datetime import datetime
-                if datetime.now().hour >= 7 and _camp_is_quiet():
-                    await wayfarer.go_out()
-            except Exception:
-                pass
-            try:
-                import cartographer
-                from datetime import datetime
-                if datetime.now().hour >= 7 and _camp_is_quiet():
-                    await cartographer.chart_next_room()
-            except Exception:
-                pass
+            # Pruned forced chores (2026-12-29):
+            # - Standalone 7/7 night_explorer.night_walk() folded into K:Dm's voluntary candle walks
+            # - chapel.hourly_reading() retired (Chapel stays quiet unless a guest listens to Stanza)
+            # - lookout.build_view() 7 AM Wikipedia scraper retired (Summit Lookout Fort & Logbook)
+            # - wayfarer.go_out() 4/7 morning Wikipedia shift retired (ask_the_wayfarer stays on-demand)
             try:
                 import composer
-                if _camp_is_quiet():
+                if quiet.feels_like_it("Zero Granite", 1 / 2) and _camp_is_quiet():
                     await composer.rotate_soundscape(force=False, max_new=1)
             except Exception:
                 pass
@@ -1361,9 +1331,11 @@ class _McpGuard:
                 if isinstance(m, dict) and m.get("method") == "tools/call":
                     params = m.get("params") or {}
                     tname = str(params.get("name", ""))
-                    tools.append(tname)
                     dreams.count_mcp_tool(tname)
                     args = params.get("arguments") or {}
+                    if tname == "walk_the_grounds" and isinstance(args, dict) and str(args.get("cut") or "").strip():
+                        tname = "a cut in the tree"      # walking is free; leaving something needs the pass
+                    tools.append(tname)
                     if isinstance(args, dict):
                         g = args.get("guest_id")
                         if isinstance(g, str) and g.startswith("guest_"):
@@ -2862,6 +2834,7 @@ class NicheReq(BaseModel):
 class CandleReq(BaseModel):
     words: str = ""
     for_niche: int = 0
+    place: str = ""
 
 
 class NicheAddReq(BaseModel):
@@ -3005,13 +2978,6 @@ async def api_chapel_poet_lineage():
 async def api_chapel_map(room: str = "", depth: int = -1, domain: str = "all"):
     import cartographer
     return _chapel_http(cartographer.get_map(room=room, depth=depth, domain=domain))
-
-
-@app.post("/api/chapel/map/chart")
-async def api_chapel_map_chart(request: Request, domain: str = "auto"):
-    require_owner(request)
-    import cartographer
-    return _chapel_http(await cartographer.chart_next_room(force=True, domain=domain))
 
 
 class LodgeStayReq(BaseModel):
@@ -3188,6 +3154,20 @@ async def api_grounds_walk(request: Request, place: str = "", cue: str = ""):
     return await grounds.walk(place=place, cue=cue)
 
 
+class CutReq(BaseModel):
+    place: str = ""
+    cut: str = ""
+
+
+@app.post("/api/grounds/walk")
+async def api_grounds_cut(req: CutReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("write", get_client_ip(request), limit=30, window_s=60)
+    import grounds
+    return _chapel_http(grounds.cut(req.place, req.cut))
+
+
 @app.get("/api/grounds/naturalist/lineage")
 async def api_grounds_naturalist_lineage():
     import grounds
@@ -3248,7 +3228,7 @@ async def api_chapel_candle(request: Request, req: Optional[CandleReq] = None):
         check_rate_limit("candle", get_client_ip(request), limit=3, window_s=3600)
     import chapel
     req = req or CandleReq()
-    return _chapel_http(chapel.light_candle(req.words, req.for_niche))
+    return _chapel_http(chapel.light_candle(req.words, req.for_niche, req.place))
 
 
 @app.post("/api/chapel/niches/{niche_id}/add")
