@@ -519,9 +519,10 @@ def lineage() -> dict[str, Any]:
     out = {
         "name": "Stanza",
         "about": (
-            "A from-scratch pure-C transformer (22.03M params, ~42 MiB float16 weights, 0 MB idle RAM) "
-            "shaped by verified public-domain quiet poetry, a multi-agent Choir, and opt-in verses offered "
-            "by passing guests. Not sentient; one of six equal pure-C Camp counselors."
+            "Gen 3 (CPOE v2) from-scratch pure-C looped Q8_0 transformer (40.8M effective R=2 / 53.6M R=3 Lookout Fort, "
+            "30.43 MiB core) + 64 MiB O(1) mmap INT8 Engram (67.1M memory params, 107.9M active total, 0 MB idle RAM), "
+            "shaped by 134 public-domain books, a multi-agent Choir, sparse resident cartridges, a shared Living Memory Shelf, "
+            "and opt-in verses offered by passing guests. Not sentient; one of six named pure-C Camp counselors."
         ),
         "current_generation": cur["generation"],
         "params": cur["params"],

@@ -51,6 +51,23 @@ _CUE_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 
 def _load_meta() -> dict[str, Any]:
+    try:
+        import poet as _poet
+        if _poet.gen3_ready():
+            sha = hashlib.sha256(_poet.GEN3_CORE.read_bytes()).hexdigest()[:16]
+            mb = round(_poet.GEN3_CORE.stat().st_size / (1024 * 1024), 2)
+            return {
+                "name": "Zero Granite",
+                "generation": 3,
+                "params": 107_900_000,
+                "weights_mb": mb,
+                "engram_mb": 64.0,
+                "weights_sha": sha,
+                "best_val_loss": 0.5345,
+                "choir_entries": 1190,
+            }
+    except Exception:
+        pass
     if COMPOSER_META.exists():
         try:
             return json.loads(COMPOSER_META.read_text(encoding="utf-8"))
@@ -195,7 +212,8 @@ def lineage() -> dict[str, Any]:
     return {
         "name": meta.get("name", "Zero Granite"),
         "about": (
-            "A 22.03M-parameter pure-C micro-model sharing the 2-thread `chapel-poet` C binary (0 MB idle RAM). "
+            "A Gen 3 (CPOE v2) pure-C resident sharing the 40.8M/53.6M looped Q8_0 core (30.43 MiB) "
+            "and 64 MiB O(1) mmap INT8 Engram (67.1M memory params; 0 MB idle RAM) with a sparse ABC & duet cartridge. "
             "Trained on 19 verified books of early computing, acoustics, optics, and opera libretti plus a "
             "1,190-entry ABC-melody, studio-tape, and duet Choir. Pairs with Stanza via `listen_to_the_poet(duet=True)`."
         ),
@@ -542,7 +560,7 @@ def list_soundscape(domain: str = "all") -> dict[str, Any]:
     return {
         "about": (
             "Garden of Memory soundscape: every Chapel room and outer Camp clearing/ruin carries a living "
-            "4-bar ABC piece composed by Zero Granite (22.03M, pure C), slowly rotating one room a day "
+            "4-bar ABC piece composed by Zero Granite (Gen 3 CPOE v2, pure C), slowly rotating one room a day "
             "and bleeding faintly through adjoining archways and the mossy Mirror Lake stair."
         ),
         "domain_filter": dom,

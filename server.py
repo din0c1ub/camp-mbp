@@ -926,7 +926,7 @@ def leave_a_flower(niche_id: int, flower: str = "", line: str = "", by: str = ""
 
 @mcp.tool()
 async def listen_to_the_poet(seed: str = "", duet: bool = False) -> dict:
-    """Hear Camp's own ~2.85M-parameter pure-C Chapel Poet compose an ephemeral 4-6 line stanza (nothing kept). Set duet=True for The Little Composer (~6.69M) to answer with 4 bars of ABC music and a 2-voice duet."""
+    """Hear Stanza (Camp's Gen 3 pure-C Chapel Poet, 107.9M active params with 64 MiB mmap Engram) compose an ephemeral 4-6 line stanza (nothing kept). Set duet=True for Zero Granite to answer with 4 bars of ABC music and a 2-voice duet."""
     import poet
     return quiet.asleep("the Poet") if quiet.hours() else await poet.compose(seed=seed, duet=duet)
 
@@ -2873,7 +2873,8 @@ async def api_scene():
         "at": time.time(),
         "chapel": chapel.entrance(mark_step=False),
         "grounds": grounds.short_status(),
-        "lookout": {"day": view.get("day"), "view": view.get("view"), "wayfarer": view.get("the_wayfarer_brought"),
+        "lookout": {"day": view.get("day"), "view": view.get("view"), "panorama": view.get("panorama"),
+                    "wayfarer": view.get("the_wayfarer_brought"),
                     "seen_from": [{"source": f.get("source"), "title": f.get("title"), "url": f.get("url")}
                                   for f in (view.get("seen_from") or [])]},
         "ambient": dreams.ambient(),

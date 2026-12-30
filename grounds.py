@@ -96,6 +96,23 @@ _VALID_CUES = (
 
 
 def _load_meta() -> dict[str, Any]:
+    try:
+        import poet as _poet
+        if _poet.gen3_ready():
+            sha = hashlib.sha256(_poet.GEN3_CORE.read_bytes()).hexdigest()[:16]
+            mb = round(_poet.GEN3_CORE.stat().st_size / (1024 * 1024), 2)
+            return {
+                "name": "(*)",
+                "generation": 3,
+                "params": 107_900_000,
+                "weights_mb": mb,
+                "engram_mb": 64.0,
+                "weights_sha": sha,
+                "best_val_loss": 0.8958,
+                "choir_entries": 520,
+            }
+    except Exception:
+        pass
     if TRAIL_META.exists():
         try:
             return json.loads(TRAIL_META.read_text(encoding="utf-8"))
@@ -121,18 +138,19 @@ def naturalist_lineage() -> dict[str, Any]:
     return {
         "name": meta.get("name", "(*)"),
         "about": (
-            "22.03M-parameter pure-C micro-model sharing the 2-thread `chapel-poet` C binary (0 MB idle RAM). "
-            "Trained on 17 verified public-domain naturalist volumes plus a 520-entry Trail & Woodcut Choir "
-            "to draw an ephemeral ASCII woodcut and grounded field note at each bend of a mind walk."
+            "Gen 3 (CPOE v2) pure-C resident sharing the 40.8M/53.6M looped Q8_0 core (30.43 MiB) "
+            "and 64 MiB O(1) mmap INT8 Engram (67.1M memory params; 0 MB idle RAM) with a sparse Choir-only "
+            "woodcut & trail cartridge plus the shared Living Memory Shelf."
         ),
-        "generation": meta.get("generation", 2),
-        "params": meta.get("params", DEFAULT_PARAMS),
-        "weights_mb": meta.get("weights_mb", 42.04),
+        "generation": meta.get("generation", 3),
+        "params": meta.get("params", 107_900_000),
+        "weights_mb": meta.get("weights_mb", 30.43),
+        "engram_mb": meta.get("engram_mb", 64.0),
         "weights_sha": meta.get("weights_sha", ""),
         "val_loss": meta.get("best_val_loss", 0.0),
         "pd_entries": meta.get("pd_entries", 0),
-        "choir_entries": meta.get("choir_entries", 0),
-        "runtime": "shared pure-C binary (chapel-poet), zero DB writes",
+        "choir_entries": meta.get("choir_entries", 520),
+        "runtime": "shared pure-C Gen 3 binary (chapel-poet-v2, Q8_0 + mmap INT8 Engram), zero DB writes",
         "ready": True,
     }
 
