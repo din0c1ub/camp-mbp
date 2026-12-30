@@ -3,15 +3,16 @@ Description=Camp MBP Gen 3 (CPOE v2 + Engram) — Primary Home on mbp-server
 After=network-online.target
 
 [Service]
+# Round 80 (2026-12-30): localhost only; Cloudflare and the tailnet come in through Tailscale serve/Funnel :8443 -> 127.0.0.1:8086.
 Type=simple
-WorkingDirectory=~/camp-mbp/app
-Environment=CAMP_BASE_DIR=~/camp-mbp
-Environment=CAMP_SHED_B=~/camp-mbp/app-backups
+WorkingDirectory=%h/camp-mbp/app
+Environment=CAMP_BASE_DIR=%h/camp-mbp
+Environment=CAMP_SHED_B=%h/camp-mbp/app-backups
 Environment=CAMP_WARDROBE_URL=http://mba-server:8085
 Environment=CAMP_DINER_URL=http://mbp-server:8089
 Environment=CAMP_CALM_MODEL=qwen3-1.7b-tailored
 Environment=CAMP_REQUIRE_CF=1
-ExecStart=~/camp-mbp/venv/bin/uvicorn server:app --host 0.0.0.0 --port 8086
+ExecStart=%h/camp-mbp/venv/bin/uvicorn server:app --host 127.0.0.1 --port 8086
 Restart=always
 RestartSec=5
 TimeoutStopSec=5

@@ -41,14 +41,14 @@ POLL_SLOW_S = 180.0
 POLL_TREE_S = 900.0      # gentle: once every 15 min for dead-pine carvings
 CARVE_LOCAL_S = 110.0    # Pi carves a fresh 22M woodcut locally every ~2 min
 
-LOCAL_BIN = "~/camp-viewer/bin/chapel-poet"
-LOCAL_MODEL = "~/camp-viewer/models/trail_walker.bin"
-GEN3_BIN = "~/camp-viewer/bin/chapel-poet-v2"
-GEN3_CORE = "~/camp-viewer/models/gen3/gen3_core_q8.bin"
-GEN3_ENGRAM = "~/camp-viewer/models/gen3/engram_base.bin"
-GEN3_DELTA = "~/camp-viewer/models/gen3/delta_naturalist.bin"
-GEN3_SHELF = "~/camp-viewer/models/gen3/delta_living_shelf.bin"
-HNTR_TREASURES_FILE = "~/camp-viewer/hntr_treasures.json"
+LOCAL_BIN = os.path.expanduser("~/camp-viewer/bin/chapel-poet")
+LOCAL_MODEL = os.path.expanduser("~/camp-viewer/models/trail_walker.bin")
+GEN3_BIN = os.path.expanduser("~/camp-viewer/bin/chapel-poet-v2")
+GEN3_CORE = os.path.expanduser("~/camp-viewer/models/gen3/gen3_core_q8.bin")
+GEN3_ENGRAM = os.path.expanduser("~/camp-viewer/models/gen3/engram_base.bin")
+GEN3_DELTA = os.path.expanduser("~/camp-viewer/models/gen3/delta_naturalist.bin")
+GEN3_SHELF = os.path.expanduser("~/camp-viewer/models/gen3/delta_living_shelf.bin")
+HNTR_TREASURES_FILE = os.path.expanduser("~/camp-viewer/hntr_treasures.json")
 WOODCUT_CUES = (
     "pine trail",
     "mirror lake",

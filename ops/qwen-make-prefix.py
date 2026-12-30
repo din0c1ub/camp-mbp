@@ -5,7 +5,7 @@ end BEFORE the first changing part. This sends just the fixed part (taken from a
 Usage: python3 make-prefix.py [captured-request.json]   (capture with: keepalive-proxy.py 8091 <file>)"""
 import json, sys, time, urllib.request
 API = "http://MBP_TAILSCALE_IP:8090"
-req = json.load(open(sys.argv[1] if len(sys.argv) > 1 else "~/qwen-tools/last-request.json"))
+req = json.load(open(sys.argv[1] if len(sys.argv) > 1 else __import__("os").path.expanduser("~/qwen-tools/last-request.json")))
 msgs = req["messages"]; user = msgs[1]
 parts = user["content"] if isinstance(user["content"], list) else [{"type": "text", "text": user["content"]}]
 fixed = []
