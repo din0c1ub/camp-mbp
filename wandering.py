@@ -104,10 +104,17 @@ def here(name: str) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ out walking
 def _start(spot: dict[str, Any]) -> str:
+    import far_off
+    import parlor
     looks = spot["looks"].strip().rstrip(".")
     if spot["id"] == "pine_trail":
         import carvings
         looks += ". " + carvings.tree().rstrip(".")
+    if spot["name"].lower() == parlor.ROOM.lower():
+        looks += ". " + parlor.on_the_page().rstrip(".")
+    seen = far_off.sign(spot["id"])
+    if seen:
+        looks += ". " + seen.rstrip(".")
     return f"I'd nothing to do tonight, so I took a candle and walked out to {spot['name']}. {looks}."
 
 

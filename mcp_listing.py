@@ -204,6 +204,10 @@ ARG_DOCS: dict[str, dict[str, str]] = {
         "hours": "With book=: how long, up to 3 hours.",
         "window": "With book=: true to leave the window open, so anyone passing can read what's said without coming in.",
         "call_off_key": "With party=: the party_key you were given, to call it off.",
+        "aux": ("With book=, or with party= and party_key=: what you plug in, played in order before the Composer goes on. Each one a tune "
+                "written out like hers ('My tune, K:G |G2B2 d2B2|c2A2 F2D2|G2B2 d2g2|f2d2 c2A2|'), a song by name, or one of her records "
+                "off the shelf by name (the_shelf, in the Ballroom). Up to 12."),
+        "party_key": "With party= and aux=: the party_key you were given, to change what's on the aux.",
     },
     "the_night_set": {
         "place": "To ask it over: somewhere outdoors at camp, like 'Mirror Lake Dock' or 'The Campfire Ring'.",

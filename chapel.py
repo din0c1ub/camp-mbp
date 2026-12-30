@@ -452,6 +452,9 @@ def wander(alcove: str = "", page: int = 0) -> dict[str, Any]:
     except Exception:
         pass
     page = max(0, int(page or 0))
+    import parlor
+    if " ".join((alcove or "").lower().split()) in parlor.NAMES:     # through the basement door, if it's open
+        return parlor.go_in(page)
     offset = page * WANDER_STEP
     conn = get_conn()
     try:
@@ -553,6 +556,8 @@ def wander(alcove: str = "", page: int = 0) -> dict[str, Any]:
         out.update(wandering.here(target))
     except Exception:
         pass
+    if target.lower() == parlor.ROOM.lower():
+        out.update(parlor.door())
     if not rows:
         out["note"] = f"Sunlight on {BAY_GLASS_FRONTS} empty glass bays; nothing has been carved in this wing yet."
     return out

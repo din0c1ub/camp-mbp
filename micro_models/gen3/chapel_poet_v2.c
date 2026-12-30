@@ -322,23 +322,50 @@ static int load_engram(const char *path, int sign, EngramMap *em) {
 }
 
 /* --- Tokenizer --- */
+/* 2026-12-30 (Round 82 lab): a pair's merge rank from a small hash table instead of a scan of all the merges for every
+   pair, so a whole page encodes quickly. Same rule as before: the lowest-ranked pair is merged first. */
+static uint32_t *g_mkey = NULL;
+static int *g_mrank = NULL;
+static uint32_t g_mmask = 0;
+
+static void build_merge_index(const Model *m) {
+    uint32_t cap = 1;
+    while (cap < 2u * m->h.n_merges + 2u) cap <<= 1;
+    g_mkey = malloc(cap * sizeof(uint32_t));
+    g_mrank = malloc(cap * sizeof(int));
+    g_mmask = cap - 1;
+    for (uint32_t i = 0; i < cap; i++) g_mrank[i] = -1;
+    for (uint32_t r = 0; r < m->h.n_merges; r++) {
+        uint32_t key = ((uint32_t)m->merges[r].a << 16) | m->merges[r].b, h = (key * 2654435761u) & g_mmask;
+        while (g_mrank[h] >= 0 && g_mkey[h] != key) h = (h + 1) & g_mmask;
+        if (g_mrank[h] < 0) { g_mkey[h] = key; g_mrank[h] = (int)r; }   /* the first (lowest) rank for a pair, as the scan found */
+    }
+}
+
+static int merge_rank(uint16_t a, uint16_t b) {
+    uint32_t key = ((uint32_t)a << 16) | b, h = (key * 2654435761u) & g_mmask;
+    while (g_mrank[h] >= 0) {
+        if (g_mkey[h] == key) return g_mrank[h];
+        h = (h + 1) & g_mmask;
+    }
+    return -1;
+}
+
 static int encode_bpe(const Model *m, const char *text, int *out, int max_out) {
     int n = (int)strlen(text);
     if (n > max_out) n = max_out;
     for (int i = 0; i < n; i++) out[i] = (uint8_t)text[i];
+    if (!g_mrank) build_merge_index(m);
     // Greedy lowest-rank merge loop matching ByteBPE4K.encode
     while (n >= 2) {
         int best_rank = -1;
         uint16_t best_a = 0, best_b = 0, best_m = 0;
         for (int i = 0; i < n - 1; i++) {
             uint16_t a = (uint16_t)out[i], b = (uint16_t)out[i + 1];
-            int limit = (best_rank < 0) ? (int)m->h.n_merges : best_rank;
-            for (int r = 0; r < limit; r++) {
-                if (m->merges[r].a == a && m->merges[r].b == b) {
-                    best_rank = r;
-                    best_a = a; best_b = b; best_m = m->merges[r].m;
-                    break;
-                }
+            int r = merge_rank(a, b);
+            if (r >= 0 && (best_rank < 0 || r < best_rank)) {
+                best_rank = r;
+                best_a = a; best_b = b; best_m = m->merges[r].m;
             }
         }
         if (best_rank < 0) break;
@@ -652,11 +679,16 @@ int main(int argc, char **argv) {
     int n_toks = 0;
     toks[n_toks++] = BOS_ID;
     if (seed_str[0]) {
-        int seed_buf[384];
-        int ns = encode_bpe(&m, seed_str, seed_buf, 384);
+        /* 2026-12-30 (Round 82 lab): read the whole page. It used to cut the text at 384 bytes before encoding, so on a longer
+           page the model never saw its end and went on from wherever the cut fell, often mid-word. If a page is still too long
+           for the context, keep its end: that's what the model goes on from. */
+        int nb = (int)strlen(seed_str);
+        int *seed_buf = malloc((size_t)(nb > 0 ? nb : 1) * sizeof(int));
+        int ns = encode_bpe(&m, seed_str, seed_buf, nb);
         int max_seed = MS - 64;
-        if (ns > max_seed) ns = max_seed;
-        for (int i = 0; i < ns; i++) toks[n_toks++] = seed_buf[i];
+        int from = ns > max_seed ? ns - max_seed : 0;
+        for (int i = from; i < ns; i++) toks[n_toks++] = seed_buf[i];
+        free(seed_buf);
     }
 
     for (int pos = 0; pos < n_toks; pos++) {

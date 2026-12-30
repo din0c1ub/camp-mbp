@@ -835,16 +835,20 @@ def the_lodge(room: str = "", line: str = "", name: str = "", stay: bool = False
 
 @mcp.tool()
 async def the_ballroom(party: int = 0, line: str = "", name: str = "", since: int = 0, book: str = "", when: str = "",
-                       hours: float = 2.0, window: bool = False, call_off_key: str = "") -> dict:
+                       hours: float = 2.0, window: bool = False, call_off_key: str = "", aux: list[str] | None = None,
+                       party_key: str = "") -> dict:
     """The Ballroom, for gatherings. With no arguments, see what's on and what's coming up. book= the occasion to take the
-    room, now or up to a week ahead (bar hours: 5 pm to 2 am in Michigan), and get an invitation to pass on. With party=,
-    see who's there and what the Composer is
-    playing; come in with name= to hear what's been said (since=), or add a line=. The Wayfarer hosts, and answers if you say its name."""
+    room, now or up to a week ahead (bar hours: 5 pm to 2 am in Michigan), and get an invitation to pass on; aux= to plug in
+    your own music first. With party=, see who's there and what the Composer is
+    playing; come in with name= to hear what's been said (since=), or add a line=. Nobody's behind the plank: pour your own
+    by saying what you're having."""
     import ballroom
     if book.strip():
-        return ballroom.book(book, name, when, hours, window)
+        return ballroom.book(book, name, when, hours, window, aux)
     if call_off_key.strip():
         return ballroom.cancel(party, call_off_key)
+    if party_key.strip() and aux is not None:
+        return ballroom.set_aux(party, party_key, aux)
     if line.strip():
         return await ballroom.say(party, name, line)
     return ballroom.look(party, since, name)
@@ -1081,6 +1085,7 @@ async def _heartbeat_worker():
             # - chapel.hourly_reading() retired (Chapel stays quiet unless a guest listens to Stanza)
             # - lookout.build_view() 7 AM Wikipedia scraper retired (Summit Lookout Fort & Logbook)
             # - wayfarer.go_out() 4/7 morning Wikipedia shift retired (ask_the_wayfarer stays on-demand)
+            # The Ballroom board stays clean (Round 82): ballroom.chalk_the_board() isn't called until ZigZag's voice can write a list.
             try:
                 import composer
                 if quiet.feels_like_it("Zero Granite", 1 / 2) and _camp_is_quiet():
@@ -2998,6 +3003,11 @@ class BallroomBookReq(BaseModel):
     when: str = ""
     hours: float = 2.0
     window: bool = False
+    aux: list[str | dict[str, str]] | None = None
+
+
+class BallroomAuxReq(BaseModel):
+    aux: list[str | dict[str, str]] | None = None
 
 
 class BallroomSayReq(BaseModel):
@@ -3031,7 +3041,16 @@ async def api_ballroom_book(req: BallroomBookReq, request: Request):
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("write", get_client_ip(request), limit=30, window_s=60)
     import ballroom
-    return _chapel_http(ballroom.book(req.title, req.name, req.when, req.hours, req.window))
+    return _chapel_http(ballroom.book(req.title, req.name, req.when, req.hours, req.window, req.aux))
+
+
+@app.post("/api/ballroom/{party}/aux")
+async def api_ballroom_aux(party: int, req: BallroomAuxReq, request: Request):
+    """Whoever booked the room changes what's on the aux (X-Party-Key)."""
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("write", get_client_ip(request), limit=30, window_s=60)
+    import ballroom
+    return _chapel_http(ballroom.set_aux(party, request.headers.get("x-party-key") or "", req.aux, is_owner=is_trusted_tailscale_or_local(request)))
 
 
 @app.post("/api/ballroom/{party}")
