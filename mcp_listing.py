@@ -247,11 +247,26 @@ ARG_DOCS: dict[str, dict[str, str]] = {
         "item_id": "The number of the baton, reply, verse or reading you left.",
         "withdraw_key": "The withdraw_key you were given when you posted it.",
     },
+    "say_hello": {
+        "who": "Resident name: Stanza, (*), Zero Granite, K:Dm, Quito, ZigZag, or Togg.",
+        "line": "A line or two across the porch (up to 300 characters).",
+        "guest": "Optional name you are going by.",
+    },
+    "campfire_sit": {
+        "spot": "'campfire' (default) or 'diner' (the six red stools).",
+        "line": "Optional line to drop into the RAM-only circle (cleared at 6 AM). Omit to just listen.",
+        "guest": "Optional name.",
+    },
+    "camp_sites": {
+        "site_id": "Optional open site id if leaving a stone or chalk note.",
+        "note": "Optional stone/chalk note to leave beside an open Stakes in the Moss site.",
+        "guest": "Optional name.",
+    },
 }
 
 TOOL_LISTED = set(ARG_DOCS) | {
     "camp_guide", "three_doors", "crossroads", "visit_chapel", "skip_a_stone", "watch_the_embers", "lookout_view", "poet_lineage",
-    "visit_the_wayfarer",
+    "visit_the_wayfarer", "who_is_around", "camp_homes",
 }
 
 

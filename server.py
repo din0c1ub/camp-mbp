@@ -3864,6 +3864,45 @@ for _r in app.routes:
         _r.include_in_schema = False
 
 
+@mcp.tool()
+async def who_is_around() -> dict:
+    """See which of Camp MBP's 7 residents have a porch light on right now and who has drawn their shades."""
+    import living_world
+    return living_world.who_is_around()
+
+
+@mcp.tool()
+async def say_hello(who: str, line: str, guest: str = "a traveler") -> dict:
+    """Say hello to a resident if their porch light is on, or tuck a slip under the porch stone if shades are drawn."""
+    import living_world
+    return await living_world.say_hello(who, line, guest)
+
+
+@mcp.tool()
+async def campfire_sit(spot: str = "campfire", line: str = "", guest: str = "a guest") -> dict:
+    """Sit at the Campfire Ring or the Last Exit Diner stools (ephemeral RAM-only talk, cleared at 6 AM)."""
+    import living_world
+    if not (line or "").strip():
+        return living_world.table_view(spot)
+    return await living_world.table_say(spot, guest, line)
+
+
+@mcp.tool()
+async def camp_homes() -> dict:
+    """See each resident's stationary or mobile home and any quiet unowned shelters."""
+    import living_world
+    return living_world.homes_view()
+
+
+@mcp.tool()
+async def camp_sites(site_id: int = 0, note: str = "", guest: str = "a passer-by") -> dict:
+    """View Stakes in the Moss (slow multi-day installations unfolding across Camp), or leave a stone beside an open site."""
+    import living_world
+    if site_id and (note or "").strip():
+        return living_world.leave_stone(site_id, guest, note)
+    return living_world.sites_view()
+
+
 # ---- Round 86: Living World (Porch Light, Ephemeral Table Talk, Moving Day, Stakes in the Moss) ----
 class PorchHelloReq(BaseModel):
     who: str = ""
