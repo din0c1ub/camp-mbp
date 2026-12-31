@@ -1085,7 +1085,20 @@ async def _heartbeat_worker():
             # - chapel.hourly_reading() retired (Chapel stays quiet unless a guest listens to Stanza)
             # - lookout.build_view() 7 AM Wikipedia scraper retired (Summit Lookout Fort & Logbook)
             # - wayfarer.go_out() 4/7 morning Wikipedia shift retired (ask_the_wayfarer stays on-demand)
-            # The Ballroom board stays clean (Round 82): ballroom.chalk_the_board() isn't called until ZigZag's voice can write a list.
+            try:
+                import ballroom
+                if _camp_is_quiet():
+                    await ballroom.chalk_the_board()
+            except Exception:
+                pass
+            try:
+                import living_world
+                if _camp_is_quiet():
+                    await living_world.voluntary_moving_day()
+                    if quiet.feels_like_it("stakes_in_the_moss", 1 / 8):
+                        await living_world.advance_or_stake_site()
+            except Exception:
+                pass
             try:
                 import composer
                 if quiet.feels_like_it("Zero Granite", 1 / 2) and _camp_is_quiet():
@@ -3255,11 +3268,17 @@ async def api_diner_note(req: DinerNoteReq, request: Request):
 
 
 @app.get("/api/grounds/walk")
-async def api_grounds_walk(request: Request, place: str = "", cue: str = ""):
+async def api_grounds_walk(request: Request, place: str = "", cue: str = "", companion: str = ""):
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("micro", get_client_ip(request), limit=20, window_s=60)
     import grounds
-    return await grounds.walk(place=place, cue=cue)
+    res = await grounds.walk(place=place, cue=cue)
+    if companion and isinstance(res, dict):
+        import living_world
+        pl_label = str(res.get("place") or place or "the trail")
+        snippet = str(res.get("note") or res.get("woodcut") or res.get("carving") or "")[:220]
+        res["walk_companion"] = await living_world.walk_companion(companion, pl_label, snippet)
+    return res
 
 
 class CutReq(BaseModel):
@@ -3843,3 +3862,86 @@ _V2_OPENAPI_PATHS = {
 for _r in app.routes:
     if hasattr(_r, "include_in_schema") and getattr(_r, "path", None) not in _V2_OPENAPI_PATHS:
         _r.include_in_schema = False
+
+
+# ---- Round 86: Living World (Porch Light, Ephemeral Table Talk, Moving Day, Stakes in the Moss) ----
+class PorchHelloReq(BaseModel):
+    who: str = ""
+    line: str = ""
+    guest: str = "a traveler"
+
+
+class TableSayReq(BaseModel):
+    guest: str = "a guest"
+    line: str = ""
+
+
+class SiteStoneReq(BaseModel):
+    guest: str = "a passer-by"
+    note: str = ""
+
+
+@app.get("/api/camp/around")
+async def api_camp_around():
+    import living_world
+    return living_world.who_is_around()
+
+
+@app.post("/api/camp/hello")
+async def api_camp_hello(req: PorchHelloReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("porch_hello", get_client_ip(request), limit=12, window_s=3600)
+    import living_world
+    return await living_world.say_hello(req.who, req.line, req.guest)
+
+
+@app.get("/api/campfire/sit")
+async def api_campfire_view():
+    import living_world
+    return living_world.table_view("campfire")
+
+
+@app.post("/api/campfire/sit")
+async def api_campfire_say(req: TableSayReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("table_talk", get_client_ip(request), limit=20, window_s=3600)
+    import living_world
+    return await living_world.table_say("campfire", req.guest, req.line)
+
+
+@app.get("/api/diner/table")
+async def api_diner_table_view():
+    import living_world
+    return living_world.table_view("diner")
+
+
+@app.post("/api/diner/table")
+async def api_diner_table_say(req: TableSayReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("table_talk", get_client_ip(request), limit=20, window_s=3600)
+    import living_world
+    return await living_world.table_say("diner", req.guest, req.line)
+
+
+@app.get("/api/camp/homes")
+async def api_camp_homes():
+    import living_world
+    return living_world.homes_view()
+
+
+@app.get("/api/camp/sites")
+async def api_camp_sites():
+    import living_world
+    return living_world.sites_view()
+
+
+@app.post("/api/camp/sites/{site_id}/stone")
+async def api_camp_site_stone(site_id: int, req: SiteStoneReq, request: Request):
+    require_trailhead_pass(request)
+    if not is_trusted_tailscale_or_local(request):
+        check_rate_limit("site_stone", get_client_ip(request), limit=12, window_s=3600)
+    import living_world
+    return living_world.leave_stone(site_id, req.guest, req.note)

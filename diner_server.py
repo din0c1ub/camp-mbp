@@ -46,8 +46,17 @@ LIVING_SHELF_PATH = CAMP_ROOT / "world" / "memory_shelf.jsonl"
 WAITRESS_URL = os.environ.get("WAITRESS_URL", "http://mbp-server:8088")
 
 
+GEN4_BIN = CAMP_ROOT / "bin" / "chapel-poet-v3"
+GEN4_CORE = CAMP_ROOT / "poet" / "gen42b" / "gen4_smol360_q4.bin"
+GEN4_TOGG_LORA = CAMP_ROOT / "poet" / "gen42b" / "loras" / "togg.lora"
+
+
+def _togg_gen4_ready() -> bool:
+    return os.environ.get("CAMP_ENGINE", "gen4").lower() != "gen3" and GEN4_BIN.exists() and GEN4_CORE.exists() and GEN4_TOGG_LORA.exists()
+
+
 def _togg_gen3_ready() -> bool:
-    return GEN3_BIN.exists() and GEN3_CORE.exists() and GEN3_ENGRAM.exists()
+    return _togg_gen4_ready() or (GEN3_BIN.exists() and GEN3_CORE.exists() and GEN3_ENGRAM.exists())
 
 
 def _shelf_bulletin(query: str) -> str:
@@ -146,7 +155,23 @@ async def run_togg(kind: str = "on_air") -> str:
         return ""
     await asyncio.wait_for(TOGG_SEM.acquire(), timeout=8.0)
     try:
-        if _togg_gen3_ready():
+        if _togg_gen4_ready():
+            g4_seed = "ON AIR: fresh urn\nWEATHER:" if kind == "on_air" else seed
+            cmd = [
+                str(GEN4_BIN),
+                "--model", str(GEN4_CORE),
+                "--lora", str(GEN4_TOGG_LORA),
+                "--engram-off",
+                "--seed", g4_seed,
+                "--max-tokens", str(mt),
+                "--max-lines", str(ml),
+                "--temp", f"{temp:.2f}",
+                "--top-p", "0.90",
+                "--rep-penalty", f"{rep:.2f}",
+                "--threads", "4",
+                "--rng", str(secrets.randbits(63) or 1),
+            ]
+        elif _togg_gen3_ready():
             cmd = [
                 str(GEN3_BIN),
                 "--model", str(GEN3_CORE),

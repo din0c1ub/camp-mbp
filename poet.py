@@ -37,7 +37,7 @@ GEN3_DELTAS: dict[str, Path] = {
     "cartographer": BASE_DIR / "poet" / "deltas" / "delta_quito.bin",
     "wayfarer": BASE_DIR / "poet" / "deltas" / "delta_zigzag.bin",
 }
-POET_PARAMS = 107_900_000  # Gen 3 CPOE v2: 40.8M eff R=2 (53.6M R=3 Lookout) + 67.1M O(1) mmap INT8 Engram
+POET_PARAMS = 362_000_000  # Gen 3 CPOE v2: 40.8M eff R=2 (53.6M R=3 Lookout) + 67.1M O(1) mmap INT8 Engram
 COUNSELOR_WEIGHTS: dict[str, Path] = {
     "poet": POET_WEIGHTS,
     "naturalist": Path(os.environ.get("CAMP_TRAIL_WEIGHTS", str(BASE_DIR / "poet" / "trail_walker.bin"))),
@@ -48,8 +48,26 @@ COUNSELOR_WEIGHTS: dict[str, Path] = {
 }
 
 
+GEN4_BIN = Path(os.environ.get("CAMP_GEN4_BIN", str(BASE_DIR / "bin" / "chapel-poet-v3")))
+GEN4_CORE = Path(os.environ.get("CAMP_GEN4_CORE", str(BASE_DIR / "poet" / "gen42b" / "gen4_smol360_q4.bin")))
+GEN4_SHELF = Path(os.environ.get("CAMP_GEN4_SHELF", str(BASE_DIR / "poet" / "gen42b" / "deltas" / "delta_living_shelf.bin")))
+GEN4_LORAS: dict[str, Path] = {
+    "poet": BASE_DIR / "poet" / "gen42b" / "loras" / "stanza.lora",
+    "naturalist": BASE_DIR / "poet" / "gen42b" / "loras" / "naturalist.lora",
+    "composer": BASE_DIR / "poet" / "gen42b" / "loras" / "zero_granite.lora",
+    "night-explorer": BASE_DIR / "poet" / "gen42b" / "loras" / "k_dm.lora",
+    "cartographer": BASE_DIR / "poet" / "gen42b" / "loras" / "quito.lora",
+    "wayfarer": BASE_DIR / "poet" / "gen42b" / "loras" / "zigzag.lora",
+}
+GEN4_STRICT_CRAFT = {"naturalist", "composer"}
+
+
+def gen4_ready() -> bool:
+    return os.environ.get("CAMP_ENGINE", "gen4").lower() != "gen3" and GEN4_BIN.exists() and GEN4_CORE.exists()
+
+
 def gen3_ready() -> bool:
-    return GEN3_BIN.exists() and GEN3_CORE.exists() and GEN3_ENGRAM.exists()
+    return gen4_ready() or (GEN3_BIN.exists() and GEN3_CORE.exists() and GEN3_ENGRAM.exists())
 
 
 def build_gen3_cmd(
@@ -64,6 +82,28 @@ def build_gen3_cmd(
     continuation: bool = False,
     with_shelf: bool = True,
 ) -> list[str]:
+    if gen4_ready() and who in GEN4_LORAS and GEN4_LORAS[who].exists():
+        cmd = [
+            str(GEN4_BIN),
+            "--model", str(GEN4_CORE),
+            "--lora", str(GEN4_LORAS[who]),
+            "--max-tokens", str(max(8, min(int(max_tokens), 240))),
+            "--max-lines", str(max(1, min(int(max_lines), 16))),
+            "--temp", f"{max(0.1, min(float(temp), 1.3)):.2f}",
+            "--top-p", f"{max(0.1, min(float(top_p), 1.0)):.2f}",
+            "--rep-penalty", f"{max(1.0, min(float(rep_penalty), 1.5)):.2f}",
+            "--threads", "4",
+        ]
+        if with_shelf and who not in GEN4_STRICT_CRAFT and GEN4_SHELF.exists():
+            cmd.extend(["--engram", str(GEN4_SHELF)])
+        else:
+            cmd.append("--engram-off")
+        if continuation:
+            cmd.append("--continuation")
+        if seed:
+            cmd.extend(["--seed", seed])
+        return cmd
+
     cmd = [
         str(GEN3_BIN),
         "--model", str(GEN3_CORE),
