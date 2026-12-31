@@ -119,6 +119,17 @@ RESIDENT_SPECS: dict[str, dict[str, Any]] = {
         "night_owl": True,
         "strict_craft": True,
     },
+    "waitress": {
+        "display": "The Waitress",
+        "aliases": ("waitress", "the waitress", "lfm3"),
+        "home_place": "Upstairs Apartment (Above Diner)",
+        "home_type": "stationary",
+        "home_desc": "A warm upstairs apartment above The Last Exit Diner with red neon glowing through the curtains.",
+        "wander_spots": ("The Last Exit Diner", "91.7 K-RAM Storeroom", "The Campfire Ring", "Mirror Lake Dock"),
+        "night_owl": True,
+        "strict_craft": False,
+        "diner_hours": True,
+    },
 }
 
 MOBILE_MEADOWS = (
@@ -386,21 +397,33 @@ def _resident_presence(key: str, home_row: dict[str, Any], now: datetime | None 
     h_seed = hashlib.sha256(f"{key}:{n.date().isoformat()}:{hour}".encode()).hexdigest()
     rng = random.Random(int(h_seed[:8], 16))
 
-    # Quiet hours (2 AM - 7 AM): most draw their shades; night owls occasionally stay out past 2 or rise early
-    if 2 <= hour < 7:
-        light_on = (spec["night_owl"] and hour in (2, 3) and rng.random() < 0.45)
-    elif 7 <= hour < 10:
-        light_on = rng.random() < (0.55 if spec["night_owl"] else 0.80)
-    elif 22 <= hour <= 23 or hour < 2:
-        light_on = rng.random() < (0.85 if spec["night_owl"] else 0.45)
+    # Diner shift schedule for The Waitress (open 7:00 AM–1:30 PM & 4:30 PM–2:00 AM Michigan time)
+    if spec.get("diner_hours"):
+        hm = hour * 60 + n.minute
+        in_shift = (420 <= hm < 810) or (990 <= hm < 1440) or (0 <= hm < 120)
+        light_on = in_shift
+        if not light_on:
+            cur_place = home_row["home_place"]
+        elif rng.random() < 0.72:
+            cur_place = "The Last Exit Diner"
+        else:
+            cur_place = rng.choice(spec["wander_spots"])
     else:
-        light_on = rng.random() < 0.78
+        # Quiet hours (2 AM - 7 AM): most draw their shades; night owls occasionally stay out past 2 or rise early
+        if 2 <= hour < 7:
+            light_on = (spec["night_owl"] and hour in (2, 3) and rng.random() < 0.45)
+        elif 7 <= hour < 10:
+            light_on = rng.random() < (0.55 if spec["night_owl"] else 0.80)
+        elif 22 <= hour <= 23 or hour < 2:
+            light_on = rng.random() < (0.85 if spec["night_owl"] else 0.45)
+        else:
+            light_on = rng.random() < 0.78
 
-    if not light_on:
-        cur_place = home_row["home_place"]
-    else:
-        spots = (home_row["home_place"],) + spec["wander_spots"]
-        cur_place = rng.choice(spots)
+        if not light_on:
+            cur_place = home_row["home_place"]
+        else:
+            spots = (home_row["home_place"],) + spec["wander_spots"]
+            cur_place = rng.choice(spots)
 
     return {
         "resident": key,

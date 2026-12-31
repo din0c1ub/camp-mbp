@@ -228,7 +228,7 @@
   <span id="hammock-line" class="hammock">Nothing is waiting for you to answer.</span>
   <div class="chrome-right">
     <span id="clock-pill" class="pill dim">--:-- EST</span>
-    <span id="awake-pill" class="pill dim">0/7 porch lights</span>
+    <span id="awake-pill" class="pill dim">0/8 porch lights</span>
     <button id="btn-mode" class="pill on" title="Switch between All Places Grid and Pi Focus Card">View: All Places</button>
     <button id="btn-cycle" class="pill" title="Auto-cycle cards every 30s like the Pi Desk Atlas">Auto-Cycle: Off</button>
     <button id="btn-crt" class="pill" title="4:00–4:40 AM Parlor Phosphor CRT Mode">4:20 CRT</button>
@@ -264,7 +264,7 @@
     <section class="place-card" data-place="porch">
       <div class="card-head">
         <span class="card-title">02 · Porch Lights &amp; Homes</span>
-        <span id="porch-meta" class="card-meta">7 residents</span>
+        <span id="porch-meta" class="card-meta">8 residents</span>
       </div>
       <div class="card-body">
         <div id="porch-list" class="res-list"></div>
@@ -531,8 +531,9 @@ function renderScene(sc, cf) {
 function renderPorch(ar, hm) {
   if (!ar) return;
   const awake = ar.awake || [];
-  document.getElementById("awake-pill").textContent = `${awake.length}/7 porch lights`;
-  document.getElementById("porch-meta").textContent = `${awake.length}/7 awake · ${ar.time || ""}`;
+  const total = (ar.residents || []).length || 8;
+  document.getElementById("awake-pill").textContent = `${awake.length}/${total} porch lights`;
+  document.getElementById("porch-meta").textContent = `${awake.length}/${total} awake · ${ar.time || ""}`;
   const rows = (ar.residents || []).map(r => {
     const on = r.porch_light === "on";
     const where = on ? r.current_place : `shades drawn · ${r.home_place}`;
