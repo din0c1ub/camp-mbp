@@ -118,6 +118,8 @@ RESIDENT_SPECS: dict[str, dict[str, Any]] = {
         "wander_spots": ("The Last Exit Diner", "91.7 K-RAM Storeroom", "The Campfire Ring"),
         "night_owl": True,
         "strict_craft": True,
+        "diner_hours": True,
+        "kitchen": True,   # Round 87: behind the pass whenever the diner is open
     },
     "waitress": {
         "display": "The Waitress",
@@ -404,6 +406,8 @@ def _resident_presence(key: str, home_row: dict[str, Any], now: datetime | None 
         light_on = in_shift
         if not light_on:
             cur_place = home_row["home_place"]
+        elif spec.get("kitchen"):
+            cur_place = "The Last Exit Diner"          # at the grill, behind the pass-through window
         elif rng.random() < 0.72:
             cur_place = "The Last Exit Diner"
         else:
@@ -425,7 +429,7 @@ def _resident_presence(key: str, home_row: dict[str, Any], now: datetime | None 
             spots = (home_row["home_place"],) + spec["wander_spots"]
             cur_place = rng.choice(spots)
 
-    return {
+    out = {
         "resident": key,
         "name": spec["display"],
         "porch_light": "on" if light_on else "off",
@@ -434,6 +438,9 @@ def _resident_presence(key: str, home_row: dict[str, Any], now: datetime | None 
         "home_type": home_row["home_type"],
         "home_desc": home_row["home_desc"],
     }
+    if spec.get("kitchen") and light_on and cur_place == "The Last Exit Diner":
+        out["where_exactly"] = "in the kitchen, behind the pass-through window; he talks to the Waitress, and she talks to whoever's at the counter"
+    return out
 
 
 def who_is_around(now: datetime | None = None) -> dict[str, Any]:
@@ -555,6 +562,73 @@ async def walk_companion(companion: str, place_label: str, context_snippet: str 
 
 
 # ---- 3. Ephemeral Campfire & Diner Table Talk (RAM-only, dawn-cleared, 400KB LatentMAS!) ----
+DINER_URL = os.environ.get("CAMP_DINER_URL", "http://mbp-server:8089")
+_NOT_AT_THE_TABLE = ("togg", "waitress")   # Round 87: they work the diner, they don't sit at it
+
+
+async def _diner(method: str, path: str, payload: dict | None = None) -> tuple[int, dict]:
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            r = await (client.get(f"{DINER_URL}{path}") if method == "GET" else client.post(f"{DINER_URL}{path}", json=payload or {}))
+        try:
+            return r.status_code, r.json()
+        except Exception:
+            return r.status_code, {}
+    except Exception:
+        return 0, {}
+
+
+async def diner_table_view(now: datetime | None = None) -> dict[str, Any]:
+    """The diner's six red stools are the counter: one conversation, kept by the diner itself."""
+    around = who_is_around(now)
+    at_diner = [r for r in around["residents"] if r["porch_light"] == "on" and r["current_place"] == "The Last Exit Diner"]
+    code, d = await _diner("GET", "/diner")
+    return {
+        "spot": "The Last Exit Diner (six red stools)",
+        "ephemeral": "Kept by the diner in RAM; cleared at each shift change.",
+        "open_now": d.get("open_now"),
+        "nearby_now": [r["name"] for r in at_diner],
+        "in_the_kitchen": "Togg, behind the pass-through window" if any(r["resident"] == "togg" for r in at_diner) else None,
+        "lines": [{"by": c.get("by"), "line": c.get("line"), "at": c.get("at")} for c in (d.get("counter_talk") or [])][-_TABLE_MAX:],
+        "how": "Togg calls through the pass to the Waitress, and she's the one who talks to you.",
+    }
+
+
+async def diner_table_say(guest: str, line: str, now: datetime | None = None) -> dict[str, Any]:
+    clean_line = " ".join((line or "").split())[:260]
+    if not clean_line:
+        return {"error": "Say a line to drop into the circle."}
+    gname = (guest or "a guest").strip()[:40]
+    code, d = await _diner("POST", "/diner/counter", {"name": gname, "line": clean_line})
+    if code == 409:
+        return {"spot": "The Last Exit Diner", "quiet": True, "note": (d.get("detail") or "The door is locked.")}
+    if code != 200:
+        return {"spot": "The Last Exit Diner", "quiet": True, "note": "The diner's lights flicker; try the counter again in a minute."}
+    n = now or _now()
+    around = who_is_around(n)
+    stools = [r for r in around["residents"] if r["porch_light"] == "on" and r["current_place"] == "The Last Exit Diner"
+              and r["resident"] not in _NOT_AT_THE_TABLE]
+    talk = d.get("counter_talk") or []
+    recent_ctx = "\n".join(f"{c.get('by')}: {c.get('line')}" for c in talk[-4:])
+    chimed: list[dict[str, Any]] = []
+    for r in stools[:1]:                      # one counselor on a stool may add a word
+        prompt = f"Sitting at The Last Exit Diner:\n{recent_ctx}\n{r['name']}: \""
+        said = _clip_porch_reply(await _run_subproc(_build_v3_cmd(r["resident"], prompt, max_tokens=56, max_lines=3, temp=0.74, rep_pen=1.14)), prompt)
+        if said:
+            chimed.append({"by": r["name"], "line": said, "at": n.strftime("%I:%M %p")})
+    kitchen = next((c for c in reversed(talk) if c.get("role") == "kitchen"), None)
+    return {
+        "spot": "The Last Exit Diner",
+        "heard": d.get("your_line"),
+        "through_the_pass": ({"by": "Togg", "to": "The Waitress", "line": kitchen.get("line")} if kitchen else None),
+        "the_waitress": d.get("waitress"),
+        "chimed_in": chimed,
+        "quiet": not (d.get("waitress") or chimed),
+        "lines": [{"by": c.get("by"), "line": c.get("line"), "at": c.get("at")} for c in talk][-_TABLE_MAX:],
+    }
+
+
 def table_view(spot: str, now: datetime | None = None) -> dict[str, Any]:
     spot_k = "diner" if spot == "diner" else "campfire"
     _maybe_clear_tables(now)
@@ -646,10 +720,75 @@ def homes_view() -> dict[str, Any]:
     finally:
         conn.close()
     return {
-        "rule": "Mobile homes (canvas tents, towed Airstreams) may voluntarily hitch up on Sunday dusk; Lodge rooms, Chapel cells, and cabins stay stationary.",
+        "rule": "Once a week, on Sunday dusk, anyone who feels like it may move: tents and Airstreams tow to a new meadow, and anyone who helped build a settled site may move into it. The map follows them (GET /api/grounds/walk?place=<home>).",
         "homes": homes,
         "unowned_shelters": shelters,
     }
+
+
+# ---- Round 87: homes and builds are places on the map, wherever they are this week ----
+_KIND_OF_HOME = {"mobile": "a home that moves", "stationary": "a home that stays put"}
+
+
+def map_places() -> dict[str, Any]:
+    """Every resident's home and every build in progress or settled, for the grounds map."""
+    ensure_tables()
+    conn = get_conn()
+    try:
+        homes = [dict(r) for r in conn.execute("SELECT * FROM camp_homes ORDER BY resident").fetchall()]
+        sites = [dict(r) for r in conn.execute("SELECT id, place, stage, started_by FROM camp_sites WHERE stage != 'faded' ORDER BY id").fetchall()]
+    finally:
+        conn.close()
+    return {
+        "homes": [{"place": h["home_place"], "whose": h["display"], "kind": h["home_type"]} for h in homes],
+        "builds": [{"place": s["place"], "stage": s["stage"], "started_by": s["started_by"]} for s in sites],
+    }
+
+
+def place_page(target: str) -> dict[str, Any] | None:
+    """A walk that ends at someone's home or at a build. Homes come from camp_homes, so the map follows a move."""
+    low = (target or "").strip().lower()
+    if not low:
+        return None
+    ensure_tables()
+    conn = get_conn()
+    try:
+        homes = [dict(r) for r in conn.execute("SELECT * FROM camp_homes").fetchall()]
+        sites = [dict(r) for r in conn.execute("SELECT * FROM camp_sites WHERE stage != 'faded'").fetchall()]
+    finally:
+        conn.close()
+    here = [h for h in homes if h["home_place"].lower() == low] or [h for h in homes if low in h["home_place"].lower()]
+    if here:
+        h = here[0]
+        me = _resident_presence(h["resident"], h)
+        inside = me["porch_light"] == "off" or me["current_place"] == h["home_place"]
+        return {
+            "place": h["home_place"], "name": h["home_place"], "kind": "home",
+            "description": h["home_desc"],
+            "whose": h["display"],
+            "kind_of_home": _KIND_OF_HOME.get(h["home_type"], h["home_type"]),
+            "porch_light": me["porch_light"],
+            "right_now": (f"The shades are drawn; {h['display']} is in." if me["porch_light"] == "off" else
+                          f"The porch light's on and {h['display']} is home." if inside else
+                          f"The porch light's on, but {h['display']} is out at {me['current_place']}."),
+            "paths_from_here": [{"place": "pine_trail", "name": "Slow Pine Trail"}, {"place": "campfire", "name": "The Campfire Ring"}],
+            "how": "It's someone's home: look from the path, say hello if their light is on (POST /api/camp/hello), and walk on.",
+        }
+    site = [x for x in sites if x["place"].lower() == low] or [x for x in sites if low in x["place"].lower()]
+    if site:
+        x = site[0]
+        visits = json.loads(x["visits_json"] or "[]")
+        return {
+            "place": x["place"], "name": x["place"], "kind": "build",
+            "stage": x["stage"], "started_by": x["started_by"],
+            "builders": sorted({v.get("by") for v in visits if v.get("by")}),
+            "latest_note": (visits[-1].get("note") if visits else ""),
+            "woodcut": x.get("woodcut") or "", "tune": x.get("tune") or "",
+            "stones_left": len(json.loads(x["stones_json"] or "[]")),
+            "paths_from_here": [{"place": "pine_trail", "name": "Slow Pine Trail"}, {"place": "campfire", "name": "The Campfire Ring"}],
+            "how": f"Leave a stone if you like: POST /api/camp/sites/{x['id']}/stone",
+        }
+    return None
 
 
 async def voluntary_moving_day(now: datetime | None = None, force: bool = False) -> list[dict[str, Any]]:
@@ -669,31 +808,47 @@ async def voluntary_moving_day(now: datetime | None = None, force: bool = False)
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (week_key,),
         )
-        mobiles = [dict(r) for r in conn.execute("SELECT * FROM camp_homes WHERE home_type = 'mobile'").fetchall()]
-        occupied = {r["home_place"] for r in conn.execute("SELECT home_place FROM camp_homes").fetchall()}
+        residents = [dict(r) for r in conn.execute("SELECT * FROM camp_homes").fetchall()]
+        occupied = {r["home_place"] for r in residents}
+        settled = [dict(r) for r in conn.execute("SELECT place, visits_json FROM camp_sites WHERE stage = 'settled'").fetchall()]
         conn.commit()
     finally:
         conn.close()
 
     moved: list[dict[str, Any]] = []
     rng = random.Random(f"moving/{week_key}")
-    for m in mobiles:
-        # Voluntary: ~40% choose to hitch up on any given Sunday dusk; 60% stay put
+    for m in residents:
+        # Round 87: anyone may move once a week, if they feel like it (~40% do on a given Sunday dusk).
         if rng.random() >= 0.40:
             continue
-        open_meadows = [p for p in MOBILE_MEADOWS if p not in occupied]
-        if not open_meadows:
-            continue
-        new_spot = rng.choice(open_meadows)
+        built = [x["place"] for x in settled if x["place"] not in occupied
+                 and m["display"] in {v.get("by") for v in json.loads(x["visits_json"] or "[]")}]
+        if built and rng.random() < 0.6:
+            new_spot = rng.choice(built)                        # into something they helped build
+        elif m["home_type"] == "mobile":
+            open_meadows = [p for p in MOBILE_MEADOWS if p not in occupied]
+            if not open_meadows:
+                continue
+            new_spot = rng.choice(open_meadows)                 # hitch up and tow to a new meadow
+        else:
+            continue                                            # a cabin or a room stays where it is
+        if m["resident"] in ("togg", "waitress"):
+            continue                                            # they live by the diner they work at
         old_spot = m["home_place"]
         occupied.discard(old_spot)
         occupied.add(new_spot)
         conn = get_conn()
         try:
-            conn.execute(
-                "UPDATE camp_homes SET home_place = ?, moved_at = ? WHERE resident = ?",
-                (new_spot, time.time(), m["resident"]),
-            )
+            if new_spot in built:
+                conn.execute(
+                    "UPDATE camp_homes SET home_place = ?, home_desc = ?, moved_at = ? WHERE resident = ?",
+                    (new_spot, f"Something {m['display']} helped build at {new_spot}, lived in now.", time.time(), m["resident"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE camp_homes SET home_place = ?, moved_at = ? WHERE resident = ?",
+                    (new_spot, time.time(), m["resident"]),
+                )
             conn.commit()
         finally:
             conn.close()

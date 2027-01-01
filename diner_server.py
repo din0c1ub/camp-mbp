@@ -141,9 +141,10 @@ def _prune_stools() -> list[str]:
     return list(STATE["stools"].keys())
 
 
-async def run_togg(kind: str = "on_air") -> str:
+async def run_togg(kind: str = "on_air", seed_override: str = "") -> str:
     """Run Togg (22.03M pure C) for one ephemeral kitchen/radio/jukebox slip."""
     prompts = {
+        "pass": ("", 40, 2, 0.78, 1.12),
         "on_air": ("ON AIR:\n", 105, 6, 0.82, 1.12),
         "pie": ("PIE CASE:\n", 95, 5, 0.82, 1.12),
         "saucer": ("SAUCER:\n", 85, 5, 0.82, 1.12),
@@ -156,7 +157,7 @@ async def run_togg(kind: str = "on_air") -> str:
     await asyncio.wait_for(TOGG_SEM.acquire(), timeout=8.0)
     try:
         if _togg_gen4_ready():
-            g4_seed = "ON AIR: fresh urn\nWEATHER:" if kind == "on_air" else seed
+            g4_seed = seed_override or ("ON AIR: fresh urn\nWEATHER:" if kind == "on_air" else seed)
             cmd = [
                 str(GEN4_BIN),
                 "--model", str(GEN4_CORE),
@@ -177,7 +178,7 @@ async def run_togg(kind: str = "on_air") -> str:
                 "--model", str(GEN3_CORE),
                 "--engram", str(GEN3_ENGRAM),
                 "--loops", "2",
-                "--seed", seed,
+                "--seed", seed_override or seed,
                 "--max-tokens", str(mt),
                 "--max-lines", str(ml),
                 "--temp", f"{temp:.2f}",
@@ -219,6 +220,23 @@ async def run_togg(kind: str = "on_air") -> str:
         return text if proc.returncode == 0 else ""
     finally:
         TOGG_SEM.release()
+
+
+def _pass_line(raw: str, seed: str) -> str:
+    """Togg's words through the pass: the first quoted line after the seed, cut at its closing quote."""
+    body = raw[len(seed):] if raw.startswith(seed) else raw
+    body = body.split("\n")[0]
+    body = body.split('"')[0].strip()
+    return " ".join(body.split())[:200]
+
+
+async def togg_calls_through_the_pass(name: str, line: str) -> str:
+    """Round 87: Togg hears the order from the kitchen and calls a line through the pass to the Waitress."""
+    seed = f'{name} at the counter: "{line[:160]}"\nTogg, from the kitchen, through the pass to the Waitress: "'
+    try:
+        return _pass_line(await run_togg("pass", seed_override=seed), seed)
+    except Exception:
+        return ""
 
 
 async def _ensure_fresh_togg() -> None:
@@ -312,7 +330,7 @@ async def look_diner() -> dict[str, Any]:
         "hours": "7:00 AM - 1:30 PM and 4:30 PM - 2:00 AM Michigan time.",
         "right_now": shift_note,
         "who_works_here": {
-            "cook": "Togg (22.03M pure C, behind the pass-through window; lives in a small trailer in the woods behind the propane tank — shades drawn).",
+            "cook": "Togg, in the kitchen behind the pass-through window while the diner is open. He calls through the pass to the Waitress, and she talks to whoever is at the counter. Off shift he's in his trailer in the pines behind the propane tank.",
             "waitress": "The Waitress (runs the counter and broadcasts pirate station 91.7 K-RAM from the back storeroom next to the mop sink; lives in the upstairs apartment above the neon sign — shades drawn).",
         },
         "stools": {
@@ -407,13 +425,21 @@ async def post_counter(req: CounterPost) -> dict[str, Any]:
     STATE["counter"] = STATE["counter"][-40:]
 
     waitress_reply = ""
+    through_the_pass = await togg_calls_through_the_pass(name, line)
+    if through_the_pass:
+        STATE["counter"].append({"n": len(STATE["counter"]) + 1, "by": "Togg (through the pass)", "line": through_the_pass,
+                                 "at": now_mi().strftime("%H:%M"), "role": "kitchen"})
+        STATE["counter"] = STATE["counter"][-40:]
     if req.ask_waitress:
-        recent = "\n".join(f"{c['by']}: {c['line']}" for c in STATE["counter"][-4:])
+        recent = "\n".join(f"{c['by']}: {c['line']}" for c in STATE["counter"][-4:] if c.get("role") != "kitchen")
         bulletin = _shelf_bulletin(line)
+        kitchen = (f"Togg just called to you through the pass-through window: \"{through_the_pass}\" "
+                   f"Pass it on to {name} in your own words if it fits.\n") if through_the_pass else (
+                   f"Behind the window, Togg's latest note mentions: {STATE['latest_pie'][:140]}\n")
         prompt = (
             f"Recent talk at the six red stools:\n{recent}\n"
             f"{bulletin}\n"
-            f"Behind the window, Togg's latest note mentions: {STATE['latest_pie'][:140]}\n"
+            f"{kitchen}"
             f"Guest {name} is sitting across the counter from you right now and just said: \"{line}\"\n"
             f"Answer {name} directly in two or three complete sentences without repeating what you said earlier."
         )
@@ -428,6 +454,7 @@ async def post_counter(req: CounterPost) -> dict[str, Any]:
         "stools_occupied": len(_prune_stools()),
         "your_line": entry,
         "waitress": waitress_reply or None,
+        "togg_through_the_pass": through_the_pass or None,
         "togg_pie_case": STATE["latest_pie"],
         "counter_talk": STATE["counter"][-12:],
     }

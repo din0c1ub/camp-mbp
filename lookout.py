@@ -233,12 +233,18 @@ def record_logbook(who: str, line: str, panorama: str = "") -> dict[str, Any]:
     return get_view(today)
 
 
+CLEAR_VIEW = ("The air up here is clearer than anywhere else in camp. You can pick out every roof and path below, "
+              "the far ridges one behind another, and things you'd never notice from the ground.")
+
+
 def get_view(day: str = "") -> dict[str, Any]:
     ensure_tables()
     conn = get_conn()
     try:
-        row = (conn.execute("SELECT * FROM lookout_views WHERE day = ?", (day,)).fetchone() if day else
-               conn.execute("SELECT * FROM lookout_views ORDER BY day DESC LIMIT 1").fetchone())
+        # Round 87: the old fetched views are retired; only the counselors' own logbook lines are the view now
+        fort = "facts_json LIKE '%Summit Lookout Fort%'"
+        row = (conn.execute(f"SELECT * FROM lookout_views WHERE day = ? AND {fort}", (day,)).fetchone() if day else
+               conn.execute(f"SELECT * FROM lookout_views WHERE {fort} ORDER BY day DESC LIMIT 1").fetchone())
     finally:
         conn.close()
     line = None
@@ -246,11 +252,13 @@ def get_view(day: str = "") -> dict[str, Any]:
         try:
             import wayfarer
             line = wayfarer.brief()
+            if not (isinstance(line, dict) and line.get("day") == date.today().isoformat()):
+                line = None                      # Round 87: only a line the Wayfarer brought today
         except Exception:
             pass
     if not row:
-        return {"view": None, "panorama": valley_panorama(),
-                "note": "The Summit Lookout Fort is quiet — no counselor has jotted in the sill logbook yet.",
+        return {"view": CLEAR_VIEW, "panorama": valley_panorama(),
+                "note": "Nobody has written in the sill logbook yet. It's just a good place to look out from.",
                 **({"the_wayfarer_brought": line} if line else {})}
     is_today = row["day"] == date.today().isoformat()
     facts = json.loads(row["facts_json"] or "[]")

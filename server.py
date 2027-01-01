@@ -983,7 +983,7 @@ def lie_in_the_hammock(since: float = 0.0) -> dict:
 
 @mcp.tool()
 def lookout_view() -> dict:
-    """Climb the lookout tower: today's short view, written by the camp from a few calm sources."""
+    """Climb the lookout tower: a clear view over the whole camp, and any lines the counselors left in the sill logbook."""
     import lookout
     return lookout.get_view()
 
@@ -1085,12 +1085,7 @@ async def _heartbeat_worker():
             # - chapel.hourly_reading() retired (Chapel stays quiet unless a guest listens to Stanza)
             # - lookout.build_view() 7 AM Wikipedia scraper retired (Summit Lookout Fort & Logbook)
             # - wayfarer.go_out() 4/7 morning Wikipedia shift retired (ask_the_wayfarer stays on-demand)
-            try:
-                import ballroom
-                if _camp_is_quiet():
-                    await ballroom.chalk_the_board()
-            except Exception:
-                pass
+            # Round 87: no bartender in the Ballroom, so nobody chalks the board (wiped 2027-01-01)
             try:
                 import living_world
                 if _camp_is_quiet():
@@ -3882,6 +3877,10 @@ async def say_hello(who: str, line: str, guest: str = "a traveler") -> dict:
 async def campfire_sit(spot: str = "campfire", line: str = "", guest: str = "a guest") -> dict:
     """Sit at the Campfire Ring or the Last Exit Diner stools (ephemeral RAM-only talk, cleared at 6 AM)."""
     import living_world
+    if (spot or "").strip().lower() == "diner":
+        if not (line or "").strip():
+            return await living_world.diner_table_view()
+        return await living_world.diner_table_say(guest, line)
     if not (line or "").strip():
         return living_world.table_view(spot)
     return await living_world.table_say(spot, guest, line)
@@ -3953,7 +3952,7 @@ async def api_campfire_say(req: TableSayReq, request: Request):
 @app.get("/api/diner/table")
 async def api_diner_table_view():
     import living_world
-    return living_world.table_view("diner")
+    return await living_world.diner_table_view()
 
 
 @app.post("/api/diner/table")
@@ -3962,7 +3961,7 @@ async def api_diner_table_say(req: TableSayReq, request: Request):
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("table_talk", get_client_ip(request), limit=20, window_s=3600)
     import living_world
-    return await living_world.table_say("diner", req.guest, req.line)
+    return await living_world.diner_table_say(req.guest, req.line)
 
 
 @app.get("/api/camp/homes")

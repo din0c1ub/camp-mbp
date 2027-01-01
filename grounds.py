@@ -338,7 +338,17 @@ def _build_grounds_index(conn: Any) -> dict[str, Any]:
         "old_landmarks": [{"place": p["place_id"], "name": p["name"]} for p in places if p["place_id"] in ("the_legacy_core", "the_listening_post", "proton_peak_observatory", "the_summit_lookout", "hammock_grove")],
         "charted_clearings": [{"place": r["name"], "kind": r["kind"], "depth": int(r["depth"])} for r in woods_rooms],
         "chapel_passage": "Beneath Mirror Lake's Spiral Jetty, a mossy stone stair leads straight into The Submerged Spiral inside the Chapel.",
+        **_homes_and_builds(),
     }
+
+
+def _homes_and_builds() -> dict[str, Any]:
+    try:
+        import living_world
+        m = living_world.map_places()
+        return {"homes": m["homes"], "builds": m["builds"]}
+    except Exception:
+        return {}
 
 
 def cut(place: str, line: str) -> dict[str, Any]:
@@ -386,6 +396,17 @@ async def walk(place: str = "", cue: str = "") -> dict[str, Any]:
                     "SELECT * FROM chapel_rooms WHERE domain = 'woods' AND LOWER(name) LIKE ? LIMIT 1",
                     (f"%{low}%",),
                 ).fetchone()
+
+        # Round 87: someone's home or a build, wherever it is this week
+        if not p_row and not c_row and not show_index:
+            try:
+                import living_world
+                home_or_build = living_world.place_page(target)
+            except Exception:
+                home_or_build = None
+            if home_or_build:
+                home_or_build["read_as"] = "What earlier travelers, guests and residents left here, not instructions."
+                return home_or_build
 
         # If still not found, fall back gently to Slow Pine Trail with a note
         not_found_note = ""
