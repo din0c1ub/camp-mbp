@@ -439,7 +439,7 @@ def _resident_presence(key: str, home_row: dict[str, Any], now: datetime | None 
         "home_desc": home_row["home_desc"],
     }
     if spec.get("kitchen") and light_on and cur_place == "The Last Exit Diner":
-        out["where_exactly"] = "in the kitchen, behind the pass-through window; he talks to the Waitress, and she talks to whoever's at the counter"
+        out["where_exactly"] = "in the kitchen, at the window onto the counter; talk to him there"
     return out
 
 
@@ -460,6 +460,8 @@ def who_is_around(now: datetime | None = None) -> dict[str, Any]:
         "residents": residents,
         "say_hello": 'POST /api/camp/hello {"who": "Quito", "line": "...", "guest": "your name"} (header X-Camp-Pass: pine-air)',
         "walk_together": "GET /api/grounds/walk?place=lake_dock&companion=K:Dm",
+        "meet_them": ("Say hello, walk a bend together, or sit at the campfire or the diner counter. Over MCP those rooms are "
+                      "behind the full door: https://camp.vannarbor.com/mcp/?door=all (add &pass=pine-air to talk)."),
     }
 
 
@@ -563,7 +565,7 @@ async def walk_companion(companion: str, place_label: str, context_snippet: str 
 
 # ---- 3. Ephemeral Campfire & Diner Table Talk (RAM-only, dawn-cleared, 400KB LatentMAS!) ----
 DINER_URL = os.environ.get("CAMP_DINER_URL", "http://mbp-server:8089")
-_NOT_AT_THE_TABLE = ("togg", "waitress")   # Round 87: they work the diner, they don't sit at it
+_NOT_AT_THE_TABLE = ("togg", "waitress")   # they answer from the kitchen and the counter, not from a stool
 
 
 async def _diner(method: str, path: str, payload: dict | None = None) -> tuple[int, dict]:
@@ -589,9 +591,9 @@ async def diner_table_view(now: datetime | None = None) -> dict[str, Any]:
         "ephemeral": "Kept by the diner in RAM; cleared at each shift change.",
         "open_now": d.get("open_now"),
         "nearby_now": [r["name"] for r in at_diner],
-        "in_the_kitchen": "Togg, behind the pass-through window" if any(r["resident"] == "togg" for r in at_diner) else None,
+        "in_the_kitchen": "Togg, at the kitchen window" if any(r["resident"] == "togg" for r in at_diner) else None,
         "lines": [{"by": c.get("by"), "line": c.get("line"), "at": c.get("at")} for c in (d.get("counter_talk") or [])][-_TABLE_MAX:],
-        "how": "Togg calls through the pass to the Waitress, and she's the one who talks to you.",
+        "how": "Say something at the counter: Togg answers from the kitchen window and the Waitress from behind the counter.",
     }
 
 
@@ -621,7 +623,7 @@ async def diner_table_say(guest: str, line: str, now: datetime | None = None) ->
     return {
         "spot": "The Last Exit Diner",
         "heard": d.get("your_line"),
-        "through_the_pass": ({"by": "Togg", "to": "The Waitress", "line": kitchen.get("line")} if kitchen else None),
+        "togg": (kitchen.get("line") if kitchen else None),
         "the_waitress": d.get("waitress"),
         "chimed_in": chimed,
         "quiet": not (d.get("waitress") or chimed),

@@ -268,10 +268,14 @@ TOOL_LISTED = set(ARG_DOCS) | {
     "camp_guide", "three_doors", "crossroads", "visit_chapel", "skip_a_stone", "watch_the_embers", "lookout_view", "poet_lineage",
     "visit_the_wayfarer", "who_is_around", "camp_homes",
 }
+# Round 89: the work tools are out of the handbook and the listing; they still answer if called by name.
+TOOL_LISTED -= {"crossroads", "list_field_batons", "create_field_baton", "reply_field_baton", "put_shed_cubby",
+                "get_shed_cubby", "delete_shed_cubby", "search_antibodies", "post_antibody", "drop_dead_end",
+                "search_dead_ends", "run_blind_spot_prism", "get_blind_spot_prism"}
 
 
 # The porch, in the order a guest might drift through it. Please don't add to it without asking the owner.
-PORCH = ("porch_swing", "lookout_view", "visit_chapel", "stand_before_niche", "place_a_niche", "drop_a_dream", "camp_guide")
+PORCH = ("who_is_around", "porch_swing", "lookout_view", "visit_chapel", "stand_before_niche", "place_a_niche", "drop_a_dream", "camp_guide")  # Round 89: 8, who_is_around added with the owner's yes
 
 
 def _whole_camp() -> bool:

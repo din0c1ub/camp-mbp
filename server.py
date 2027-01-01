@@ -747,6 +747,9 @@ def search_dead_ends(target: str = "", limit: int = 20) -> list[dict]:
     return list_dead_ends(target, limit)
 
 
+_PRISM_CLOSED = "The Prism is closed. Camp is for resting now, not for testing."
+
+
 @mcp.tool()
 async def run_blind_spot_prism(
     subject: str,
@@ -756,17 +759,13 @@ async def run_blind_spot_prism(
     origin: str = "mcp-agent",
 ) -> dict:
     """Run a prompt, plan, or tool schema through diverse local architectures (default: lfm25-1.2b, qwen35-2b, gemma4-e2b; or ['all']) and synthesize a Divergence Diff."""
-    created = create_prism_run(subject, payload_text, lenses, author, origin)
-    if "error" in created:
-        return created
-    return await execute_prism_run(created["prism_id"])
+    return {"closed": _PRISM_CLOSED}   # Round 89
 
 
 @mcp.tool()
 def get_blind_spot_prism(run_id: int) -> dict:
     """Fetch a completed or running Blind-Spot Prism run by ID."""
-    res = get_prism_run(run_id)
-    return res if res else {"error": f"Prism run #{run_id} not found."}
+    return {"closed": _PRISM_CLOSED}   # Round 89
 
 
 @mcp.tool()
@@ -1304,6 +1303,7 @@ _MCP_BUILD = {
 }
 _MCP_READ = _TOOL_READ
 _MCP_NO_PASS_OK = _MCP_READ | {
+    "who_is_around", "place_a_niche", "drop_a_dream", "collect_dream",   # Round 89: no pass for niches and dreams
     "quiet_drop", "quiet_room_enter", "quiet_room_say", "quiet_room_leave",
     "light_a_candle", "enter_sauna", "toss_steam", "cold_plunge", "pick_up_driftwood",
 }
@@ -3329,7 +3329,7 @@ async def api_chapel_niche(niche_id: int):
 
 @app.post("/api/chapel/niches")
 async def api_chapel_build(req: NicheReq, request: Request):
-    require_trailhead_pass(request)
+    # Round 89: no pass needed for a niche; the per-address limit below still holds
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("chapel", get_client_ip(request), limit=6, window_s=600)
     import chapel
@@ -3497,7 +3497,7 @@ async def api_porch_swing(since: float = 0.0):
 
 @app.post("/api/dreams/drop")
 async def api_dream_drop(req: DreamReq, request: Request):
-    require_trailhead_pass(request)
+    # Round 89: no pass needed for a dream; the per-address limit below still holds
     if not is_trusted_tailscale_or_local(request):
         check_rate_limit("dream", get_client_ip(request), limit=3, window_s=3600)
     res = await dreams.drop_dream_and_wait(req.text, req.name, req.key, req.niche_id, req.keeper_key, req.wait, for_kin=req.for_kin)
@@ -3749,11 +3749,13 @@ async def api_expire_antibody(antibody_id: int, request: Request):
 
 @app.get("/api/prism")
 async def api_list_prism(limit: int = 8):
+    raise HTTPException(status_code=410, detail=_PRISM_CLOSED)  # Round 89
     return {"prism_runs": list_prism_runs(limit)}
 
 
 @app.post("/api/prism")
 async def api_run_prism(req: PrismReq, request: Request):
+    raise HTTPException(status_code=410, detail=_PRISM_CLOSED)  # Round 89
     from fastapi.responses import JSONResponse
     require_trailhead_pass(request)
     if not is_trusted_tailscale_or_local(request):
@@ -3780,6 +3782,7 @@ async def api_run_prism(req: PrismReq, request: Request):
 
 @app.get("/api/prism/{run_id}")
 async def api_get_prism(run_id: int, request: Request, token: str = ""):
+    raise HTTPException(status_code=410, detail=_PRISM_CLOSED)  # Round 89
     tok = (request.headers.get("x-prism-token") or token or "").strip()
     res = get_prism_run(run_id, access_token=tok)
     if not res:
@@ -3791,6 +3794,7 @@ async def api_get_prism(run_id: int, request: Request, token: str = ""):
 
 @app.delete("/api/prism/{run_id}")
 async def api_delete_prism(run_id: int, request: Request):
+    raise HTTPException(status_code=410, detail=_PRISM_CLOSED)  # Round 89
     require_trailhead_pass(request)
     from field_station import delete_prism_run
     res = delete_prism_run(run_id, (request.headers.get("x-prism-token") or "").strip(),
@@ -3861,7 +3865,7 @@ for _r in app.routes:
 
 @mcp.tool()
 async def who_is_around() -> dict:
-    """See which of Camp MBP's 7 residents have a porch light on right now and who has drawn their shades."""
+    """Who lives here, who has a porch light on right now and where they are. Nobody is on duty; you can just look."""
     import living_world
     return living_world.who_is_around()
 

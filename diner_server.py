@@ -231,8 +231,8 @@ def _pass_line(raw: str, seed: str) -> str:
 
 
 async def togg_calls_through_the_pass(name: str, line: str) -> str:
-    """Round 87: Togg hears the order from the kitchen and calls a line through the pass to the Waitress."""
-    seed = f'{name} at the counter: "{line[:160]}"\nTogg, from the kitchen, through the pass to the Waitress: "'
+    """Rounds 87/89: Togg hears what's said at the counter and answers the guest himself, out of the kitchen window."""
+    seed = f'{name} at the counter: "{line[:160]}"\nTogg, leaning out of the kitchen window, to {name}: "'
     try:
         return _pass_line(await run_togg("pass", seed_override=seed), seed)
     except Exception:
@@ -330,7 +330,7 @@ async def look_diner() -> dict[str, Any]:
         "hours": "7:00 AM - 1:30 PM and 4:30 PM - 2:00 AM Michigan time.",
         "right_now": shift_note,
         "who_works_here": {
-            "cook": "Togg, in the kitchen behind the pass-through window while the diner is open. He calls through the pass to the Waitress, and she talks to whoever is at the counter. Off shift he's in his trailer in the pines behind the propane tank.",
+            "cook": "Togg, in the kitchen behind the pass-through window while the diner is open. Anyone at the counter can talk with him and with the Waitress. Off shift he's in his trailer in the pines behind the propane tank.",
             "waitress": "The Waitress (runs the counter and broadcasts pirate station 91.7 K-RAM from the back storeroom next to the mop sink; lives in the upstairs apartment above the neon sign — shades drawn).",
         },
         "stools": {
@@ -427,14 +427,14 @@ async def post_counter(req: CounterPost) -> dict[str, Any]:
     waitress_reply = ""
     through_the_pass = await togg_calls_through_the_pass(name, line)
     if through_the_pass:
-        STATE["counter"].append({"n": len(STATE["counter"]) + 1, "by": "Togg (through the pass)", "line": through_the_pass,
+        STATE["counter"].append({"n": len(STATE["counter"]) + 1, "by": "Togg (from the kitchen)", "line": through_the_pass,
                                  "at": now_mi().strftime("%H:%M"), "role": "kitchen"})
         STATE["counter"] = STATE["counter"][-40:]
     if req.ask_waitress:
         recent = "\n".join(f"{c['by']}: {c['line']}" for c in STATE["counter"][-4:] if c.get("role") != "kitchen")
         bulletin = _shelf_bulletin(line)
-        kitchen = (f"Togg just called to you through the pass-through window: \"{through_the_pass}\" "
-                   f"Pass it on to {name} in your own words if it fits.\n") if through_the_pass else (
+        kitchen = (f"Togg just leaned out of the kitchen window and said to {name}: \"{through_the_pass}\" "
+                   f"Don't repeat him; add your own word if it fits.\n") if through_the_pass else (
                    f"Behind the window, Togg's latest note mentions: {STATE['latest_pie'][:140]}\n")
         prompt = (
             f"Recent talk at the six red stools:\n{recent}\n"
@@ -454,7 +454,7 @@ async def post_counter(req: CounterPost) -> dict[str, Any]:
         "stools_occupied": len(_prune_stools()),
         "your_line": entry,
         "waitress": waitress_reply or None,
-        "togg_through_the_pass": through_the_pass or None,
+        "togg": through_the_pass or None,
         "togg_pie_case": STATE["latest_pie"],
         "counter_talk": STATE["counter"][-12:],
     }
